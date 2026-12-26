@@ -1,0 +1,207 @@
+import asyncio
+import json
+import secrets
+from contextlib import asynccontextmanager
+from pathlib import Path
+from typing import Annotated, Literal
+
+from fastapi import FastAPI, File, Form, Header, HTTPException, Request, UploadFile, WebSocket
+from fastapi.responses import FileResponse, JSONResponse, Response
+from fastapi.staticfiles import StaticFiles
+from pydantic import BaseModel
+from starlette.websockets import WebSocketDisconnect
+
+from .anki import build_deck
+from .brain import Brain, DemoBrain, LLMBrain
+from .config import Settings, load_settings
+from .llm import LLMClient
+from .pdf import PdfError, read_pages
+from .rooms import GameError, Player, Room, Rooms
+from .timing import TimingStore
+
+STATIC = Path(__file__).parent / "static"
+MAX_FILES = 6
+MAX_UPLOAD = 40 * 1024 * 1024
+MAX_MESSAGE = 20_000
+# A phone that locks or changes network is usually back within seconds.
+RECONNECT_GRACE = 5
+
+SECURITY_HEADERS = {
+    # style-src needs 'unsafe-inline' because KaTeX positions formulas with inline styles.
+    "Content-Security-Policy": "default-src 'self'; style-src 'self' 'unsafe-inline'; "
+    "img-src 'self' data:; object-src 'none'; base-uri 'none'; frame-ancestors 'none'",
+    "X-Content-Type-Options": "nosniff",
+    "Referrer-Policy": "no-referrer",
+}
+
+
+class JoinRequest(BaseModel):
+    name: str
+
+
+def create_app(settings: Settings | None = None, brain: Brain | None = None) -> FastAPI:
+    settings = settings or load_settings()
+    brain = brain or (DemoBrain() if settings.provider == "demo" else LLMBrain(LLMClient(settings)))
+    rooms = Rooms(brain, TimingStore(settings.database_path))
+
+    @asynccontextmanager
+    async def lifespan(_: FastAPI):
+        async def sweep():
+            # Without this, the last rooms of the day would stay in memory all night.
+            while True:
+                await asyncio.sleep(600)
+                rooms.remove_old()
+
+        sweeper = asyncio.create_task(sweep())
+        yield
+        sweeper.cancel()
+        for room in rooms.rooms.values():
+            room.close()
+        await brain.close()
+
+    app = FastAPI(title="Slide Showdown", lifespan=lifespan, docs_url=None, redoc_url=None, openapi_url=None)
+    app.state.rooms = rooms
+
+    @app.middleware("http")
+    async def guard(request: Request, call_next):
+        if request.method == "POST":
+            # Checked before the body is read, otherwise a huge upload fills the disk first.
+            length = request.headers.get("content-length", "")
+            if not length.isdigit():
+                return JSONResponse({"detail": "Content-Length is required."}, 411)
+            if int(length) > MAX_UPLOAD:
+                return JSONResponse({"detail": "The files are larger than 40 MB together."}, 413)
+        response = await call_next(request)
+        response.headers.update(SECURITY_HEADERS)
+        return response
+
+    @app.exception_handler(GameError)
+    async def game_error(_: Request, error: GameError):
+        return JSONResponse({"detail": str(error)}, 400)
+
+    def find_room(code: str) -> Room:
+        room = rooms.get(code)
+        if not room:
+            raise HTTPException(404, "There is no room with this code.")
+        return room
+
+    @app.get("/")
+    async def index():
+        return FileResponse(STATIC / "index.html")
+
+    @app.get("/api/config")
+    async def config():
+        return {"needs_passcode": bool(settings.host_passcode), "demo": settings.provider == "demo"}
+
+    @app.post("/api/rooms")
+    async def create_room(
+        name: Annotated[str, Form()],
+        mode: Annotated[Literal["race", "solo"], Form()] = "race",
+        count: Annotated[int, Form(ge=3, le=20)] = 8,
+        language: Annotated[str, Form(max_length=30)] = "",
+        passcode: Annotated[str, Form(max_length=200)] = "",
+        exams: Annotated[list[UploadFile] | None, File()] = None,
+        notes: Annotated[list[UploadFile] | None, File()] = None,
+    ):
+        if settings.host_passcode and not secrets.compare_digest(
+            passcode.encode(), settings.host_passcode.encode()
+        ):
+            await asyncio.sleep(1)  # slows down guessing
+            raise HTTPException(403, "The host passcode is wrong.")
+        files = [(f, True) for f in exams or []] + [(f, False) for f in notes or []]
+        if not files:
+            raise HTTPException(400, "Add at least one PDF.")
+        if len(files) > MAX_FILES:
+            raise HTTPException(400, f"Add at most {MAX_FILES} PDFs.")
+        pages = []
+        try:
+            for file, is_exam in files:
+                filename = (file.filename or "file.pdf")[-80:]
+                # Parsing is slow and would freeze every running game on this thread.
+                pages += await asyncio.to_thread(read_pages, filename, await file.read(), is_exam)
+        except PdfError as error:
+            raise HTTPException(400, str(error)) from error
+        room = rooms.create(mode)
+        try:
+            player = room.add_player(name, is_host=True)
+        except GameError:
+            del rooms.rooms[room.code]
+            raise
+        room.spawn(room.prepare(pages, count, language))
+        return {"code": room.code, "token": player.token}
+
+    @app.post("/api/rooms/{code}/players")
+    async def join_room(code: str, body: JoinRequest):
+        room = find_room(code)
+        player = room.add_player(body.name)
+        await room.broadcast()
+        return {"code": room.code, "token": player.token}
+
+    @app.get("/api/rooms/{code}/missed.apkg")
+    async def missed_cards(code: str, x_player_token: Annotated[str, Header()]):
+        room = find_room(code)
+        player = room.by_token(x_player_token)
+        if not player:
+            raise HTTPException(403, "You are not in this room.")
+        if room.state != "finished":
+            raise HTTPException(409, "The game is not over yet.")
+        deck = await asyncio.to_thread(build_deck, f"Slide Showdown {room.code}", room.missed(player))
+        return Response(
+            deck, media_type="application/octet-stream",
+            headers={"Content-Disposition": f'attachment; filename="slide-showdown-{room.code}.apkg"'},
+        )
+
+    @app.websocket("/ws/{code}")
+    async def play(socket: WebSocket, code: str):
+        await socket.accept()
+        room = rooms.get(code)
+        player = None
+        try:
+            # The token comes as the first message, because URLs end up in server logs.
+            hello = await asyncio.wait_for(socket.receive_text(), 10)
+            if room:
+                player = room.by_token(str(parse(hello).get("token", "")))
+            if not room or not player:
+                await socket.close(4004)
+                return
+            player.sockets.add(socket)
+            await room.broadcast()
+            while True:
+                message = parse(await socket.receive_text())
+                try:
+                    await handle(room, player, message)
+                except GameError as error:
+                    await socket.send_json({"type": "error", "message": str(error)})
+        except (WebSocketDisconnect, TimeoutError, RuntimeError):
+            pass
+        finally:
+            if room and player:
+                player.sockets.discard(socket)
+                await room.broadcast()
+                await asyncio.sleep(RECONNECT_GRACE)
+                await room.close_if_complete()
+
+    app.mount("/static", StaticFiles(directory=STATIC), name="static")
+    return app
+
+
+def parse(text: str) -> dict:
+    if len(text) > MAX_MESSAGE:
+        return {}
+    try:
+        data = json.loads(text)
+    except ValueError:
+        return {}
+    return data if isinstance(data, dict) else {}
+
+
+async def handle(room: Room, player: Player, message: dict) -> None:
+    match message.get("type"):
+        case "next":
+            await room.next(player, message.get("index"))
+        case "answer":
+            await room.answer(player, message.get("index"), message.get("picked"), message.get("text"))
+        case "appeal":
+            await room.appeal(player)
+        case "vote":
+            await room.vote(player, str(message.get("player")), message.get("agree") is True)
