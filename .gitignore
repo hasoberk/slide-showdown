@@ -5,3 +5,7 @@ __pycache__/
 data/
 *.pdf
 *.apkg
+
+# Personal Claude Code settings
+.claude/settings.local.json
+CLAUDE.local.md

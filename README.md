@@ -20,6 +20,8 @@ Needs Python 3.11 or newer. Demo mode needs no API key, but it has no AI: it onl
 asks about definitions it finds in the PDFs.
 
 ```sh
+git clone https://github.com/hasoberk/slide-showdown
+cd slide-showdown
 python -m venv .venv
 source .venv/bin/activate      # Windows: .venv\Scripts\activate
 pip install -r requirements.txt
@@ -78,3 +80,7 @@ actual time, without names or questions. Only upload files that you are allowed 
 pip install -r requirements-dev.txt
 python -m pytest
 ```
+
+## What comes next
+
+See the [roadmap](docs/ROADMAP.md).
