@@ -88,7 +88,7 @@ function home(tab = "create", code = "") {
   show(`home-${tab}`,
     el("h1", {}, "Your past exams, played against your friends"),
     el("p", {}, "Upload past exams and slides. Everybody gets the same new questions at the same time."),
-    config.demo && el("p", { className: "soft" }, "Demo mode: simple questions, no AI."),
+    config.demo && el("p", { className: "warning" }, el("strong", {}, "Demo mode, no AI. "), "Questions only ask about definitions in your PDFs. For real exam questions, set an AI key as the README explains."),
     el("div", { className: "tabs" }, tabButton("create", "Create a room"), tabButton("join", "Join a room")),
     tab === "create" ? createForm() : joinForm(code));
 }
@@ -114,14 +114,14 @@ function createForm() {
       return request("/api/rooms", { method: "POST", body: data });
     }) },
     el("div", { className: "pair" },
-      field("exams", "Past exams (PDF)", el("input", { type: "file", accept: "application/pdf,.pdf", multiple: true }), "Set the style and the topics"),
+      field("exams", "Past exams (PDF)", el("input", { type: "file", accept: "application/pdf,.pdf", multiple: true }), "Set the style and the topics. Up to 30 PDFs in total"),
       field("notes", "Slides or notes (PDF)", el("input", { type: "file", accept: "application/pdf,.pdf", multiple: true }), "Used to check the answers")),
     el("div", { className: "pair" },
       field("name", "Your name", el("input", { required: true, maxLength: 20, autocomplete: "nickname" })),
       field("mode", "Play", el("select", {}, option("race", "With friends"), option("solo", "Alone")))),
     el("div", { className: "pair" },
       field("count", "Questions", el("input", { type: "number", min: 3, max: 20, value: 8, required: true })),
-      field("language", "Language", el("input", { maxLength: 30, placeholder: "Same as the PDF" }))),
+      field("language", "Question language", el("select", { disabled: config.demo }, option("pdf", "Same as the PDFs"), option("en", "English")), config.demo && "Demo mode cannot translate")),
     config.needs_passcode && field("passcode", "Host passcode", el("input", { type: "password", required: true, autocomplete: "off" })),
     button);
 }
@@ -143,7 +143,7 @@ async function submit(event, button, action) {
   event.preventDefault();
   const text = button.textContent;
   button.disabled = true;
-  button.textContent = "One moment…";
+  button.textContent = "Working, this can take a minute…";
   try {
     const joined = await (await action(event.target)).json();
     store.set(joined.code, joined.token);
@@ -213,8 +213,9 @@ function players(detail) {
 function lobby() {
   const ready = state.state === "lobby";
   const link = `${location.origin}/#${state.code}`;
+  const warnings = state.warnings.length > 0 && el("div", { className: "warning" }, el("strong", {}, "Some files were left out"), state.warnings.map((text) => el("div", {}, text)));
   const status = ready ? `${state.total} questions are ready.` : "Reading your PDFs and writing questions…";
-  if (state.mode === "solo") return show("lobby", el("h1", {}, ready ? "Ready when you are" : "Preparing"), el("p", {}, status), ready && next("Start"));
+  if (state.mode === "solo") return show("lobby", el("h1", {}, ready ? "Ready when you are" : "Preparing"), el("p", {}, status), warnings, ready && next("Start"));
   show("lobby",
     el("h1", {}, "Invite your friends"),
     el("p", {}, "They open the link or type this code:"),
@@ -225,6 +226,7 @@ function lobby() {
     el("h2", {}, "In the room"),
     players((player) => (player.is_host ? "Host" : "")),
     el("p", { style: "margin-top:20px" }, status),
+    warnings,
     ready && next("Start the game"));
 }
 
@@ -302,18 +304,30 @@ function reveal() {
     q.kind !== "open" && el("div", { className: "choices" }, q.options.map((option, index) => {
       const right = r.correct.includes(index);
       const wrong = !right && picked.includes(index);
-      return el("div", { className: `choice ${right ? "right" : wrong ? "wrong" : ""}` }, el("span", {}, option),
+      // Notes only where they help: on the right answers and on the player's mistakes.
+      const note = (right || wrong) && r.option_notes[index];
+      return el("div", { className: `choice ${right ? "right" : wrong ? "wrong" : ""}` },
+        el("span", {}, option, note && el("span", { className: "note" }, note)),
         el("b", {}, right ? (picked.includes(index) ? "Right" : "Correct answer") : wrong ? "Your pick" : ""));
     })),
-    el("h2", {}, q.kind === "open" ? "A full answer" : "Why"),
-    el("p", {}, r.model_answer),
-    q.kind === "open" && el("ul", {}, r.rubric.map((point) => el("li", {}, point))),
-    r.basis === "document"
-      ? el("blockquote", {}, el("q", {}, r.source.quote), el("div", { className: "soft" }, source))
-      : el("p", { className: "soft" }, `The PDFs do not contain this answer, the AI wrote it. Check it if it matters.${source ? ` Topic from ${source}.` : ""}`),
+    lesson(mine, q, r, source),
     q.kind === "open" && r.results.length > 0 && [el("h2", {}, "Answers"), r.results.map(openResult)],
     state.mode === "race" && [el("h2", {}, "Standings"), players((player) => player.score)],
     next(state.index + 1 === state.total ? "See the result" : "Next question"));
+}
+
+// After a mistake this is the most important part of the screen, so it says so.
+function lesson(mine, q, r, source) {
+  const correct = mine?.correctness === 1;
+  return el("section", { className: correct ? "lesson" : "lesson missed" },
+    el("h2", {}, correct ? "Why this is right" : mine ? (r.basis === "document" ? "What the slide says" : "The right answer") : "You did not answer. This is the solution"),
+    el("p", {}, el("strong", {}, r.model_answer)),
+    r.explanation && el("p", {}, r.explanation),
+    q.kind === "open" && [el("p", {}, "A full answer mentions:"), el("ul", {}, r.rubric.map((point) =>
+      el("li", { className: mine?.missing.includes(point) ? "gap" : "" }, point, mine?.missing.includes(point) && " (missing in your answer)")))],
+    r.basis === "document"
+      ? el("blockquote", {}, el("q", {}, r.source.quote), el("div", { className: "soft" }, source))
+      : el("p", { className: "soft" }, `The PDFs do not contain this answer, the AI wrote it. Check it if it matters.${source ? ` Topic from ${source}.` : ""}`));
 }
 
 function openResult(result) {
