@@ -20,6 +20,10 @@ class Question(BaseModel):
     options: list[Option] = Field(default_factory=list, max_length=8)
     correct: list[int] = Field(default_factory=list)
     model_answer: Text
+    # Teaches the right answer from the source page. Shown to everybody after the question.
+    explanation: str = Field(default="", max_length=1500)
+    # Why each option is right or wrong, in the order of the options.
+    option_notes: list[Annotated[str, StringConstraints(max_length=400)]] = Field(default_factory=list)
     # What an open answer has to mention. Each point is worth the same.
     rubric: list[Option] = Field(default_factory=list, max_length=6)
     # Where the answer comes from. "document" is re-checked against the PDF.
@@ -36,10 +40,12 @@ class Question(BaseModel):
         if self.kind == "open":
             if not self.rubric:
                 raise ValueError("open questions need a rubric")
-            self.options, self.correct = [], []
+            self.options, self.correct, self.option_notes = [], [], []
             return self
         if len(self.options) < 2 or len({o.casefold() for o in self.options}) != len(self.options):
             raise ValueError("choice questions need at least two different options")
+        if len(self.option_notes) != len(self.options):
+            self.option_notes = []  # a note on the wrong option would mislead, no note is fine
         self.correct = sorted(set(self.correct))
         if not self.correct or self.correct[0] < 0 or self.correct[-1] >= len(self.options):
             raise ValueError("correct must point at existing options")
@@ -55,3 +61,4 @@ class Grade(BaseModel):
 
     correctness: float | None
     feedback: str = ""
+    missing: list[str] = Field(default_factory=list)

@@ -46,6 +46,7 @@ class Answer:
     correctness: float | None = None
     points: int = 0
     feedback: str = ""
+    missing: list[str] = field(default_factory=list)
     appealed: bool = False
     accepted: bool = False
     votes: dict[str, bool] = field(default_factory=dict)
@@ -82,6 +83,7 @@ class Room:
         self.timings = timings
         self.state: State = "preparing"
         self.error = ""
+        self.warnings: list[str] = []
         self.created_at = time.monotonic()
         self.players: dict[str, Player] = {}
         self.questions: list[Question] = []
@@ -221,6 +223,7 @@ class Room:
         grades = await asyncio.gather(*(self._grade_one(question, answer) for _, answer in given))
         for (_, answer), grade in zip(given, grades):
             answer.correctness, answer.feedback = grade.correctness, grade.feedback
+            answer.missing = grade.missing
             answer.points = scoring.points(question, grade.correctness or 0, answer.elapsed)
         self._record_times(index)
         self.state = "reveal"
@@ -301,6 +304,7 @@ class Room:
             "code": self.code,
             "mode": self.mode,
             "error": self.error,
+            "warnings": self.warnings if player.is_host else [],
             "index": self.index,
             "total": len(self.questions),
             "you": {"id": player.id, "is_host": player.is_host, "can_control": self.can_control(player)},
@@ -337,6 +341,8 @@ class Room:
         return {
             "correct": q.correct,
             "model_answer": q.model_answer,
+            "explanation": q.explanation,
+            "option_notes": q.option_notes,
             "rubric": q.rubric,
             "basis": q.basis,
             "source": {"file": q.source_file, "page": q.source_page, "quote": q.source_quote[:300]},
@@ -344,6 +350,7 @@ class Room:
                 {
                     "id": p.id, "name": p.name, "text": a.text, "correctness": a.correctness,
                     "points": a.points, "elapsed": round(a.elapsed, 1), "feedback": a.feedback,
+                    "missing": [] if a.accepted else a.missing,
                     "appealed": a.appealed, "accepted": a.accepted,
                     "my_vote": a.votes.get(viewer.id),
                 }

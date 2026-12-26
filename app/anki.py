@@ -30,6 +30,8 @@ def build_deck(name: str, questions: list[Question]) -> bytes:
     deck = genanki.Deck(zlib.crc32(name.encode()) + 1, name)
     for question in questions:
         front, back = _field(question.prompt), _field(question.model_answer)
+        if question.explanation:
+            back += f"<br><br>{_field(question.explanation)}"
         if question.options:
             front += "<ul>" + "".join(f"<li>{_field(o)}</li>" for o in question.options) + "</ul>"
             right = ", ".join(_field(question.options[i]) for i in question.correct)

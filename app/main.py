@@ -12,16 +12,17 @@ from pydantic import BaseModel
 from starlette.websockets import WebSocketDisconnect
 
 from .anki import build_deck
-from .brain import Brain, DemoBrain, LLMBrain
+from .brain import Brain, LLMBrain
 from .config import Settings, load_settings
+from .demo import DemoBrain
 from .llm import LLMClient
 from .pdf import PdfError, read_pages
 from .rooms import GameError, Player, Room, Rooms
 from .timing import TimingStore
 
 STATIC = Path(__file__).parent / "static"
-MAX_FILES = 6
-MAX_UPLOAD = 40 * 1024 * 1024
+MAX_FILES = 30
+MAX_UPLOAD = 200 * 1024 * 1024
 MAX_MESSAGE = 20_000
 # A phone that locks or changes network is usually back within seconds.
 RECONNECT_GRACE = 5
@@ -70,7 +71,7 @@ def create_app(settings: Settings | None = None, brain: Brain | None = None) -> 
             if not length.isdigit():
                 return JSONResponse({"detail": "Content-Length is required."}, 411)
             if int(length) > MAX_UPLOAD:
-                return JSONResponse({"detail": "The files are larger than 40 MB together."}, 413)
+                return JSONResponse({"detail": f"The files are larger than {MAX_UPLOAD // 1024**2} MB together."}, 413)
         response = await call_next(request)
         response.headers.update(SECURITY_HEADERS)
         return response
@@ -98,7 +99,7 @@ def create_app(settings: Settings | None = None, brain: Brain | None = None) -> 
         name: Annotated[str, Form()],
         mode: Annotated[Literal["race", "solo"], Form()] = "race",
         count: Annotated[int, Form(ge=3, le=20)] = 8,
-        language: Annotated[str, Form(max_length=30)] = "",
+        language: Annotated[Literal["pdf", "en"], Form()] = "pdf",
         passcode: Annotated[str, Form(max_length=200)] = "",
         exams: Annotated[list[UploadFile] | None, File()] = None,
         notes: Annotated[list[UploadFile] | None, File()] = None,
@@ -113,15 +114,21 @@ def create_app(settings: Settings | None = None, brain: Brain | None = None) -> 
             raise HTTPException(400, "Add at least one PDF.")
         if len(files) > MAX_FILES:
             raise HTTPException(400, f"Add at most {MAX_FILES} PDFs.")
-        pages = []
-        try:
-            for file, is_exam in files:
-                filename = (file.filename or "file.pdf")[-80:]
+        pages, warnings, names = [], [], set()
+        for number, (file, is_exam) in enumerate(files, start=1):
+            filename = (file.filename or "file.pdf")[-80:]
+            if filename in names:  # sources are looked up by name, so names must differ
+                filename = f"{number}-{filename}"
+            names.add(filename)
+            try:
                 # Parsing is slow and would freeze every running game on this thread.
                 pages += await asyncio.to_thread(read_pages, filename, await file.read(), is_exam)
-        except PdfError as error:
-            raise HTTPException(400, str(error)) from error
+            except PdfError as error:
+                warnings.append(str(error))
+        if not pages:
+            raise HTTPException(400, " ".join(warnings[:3]))
         room = rooms.create(mode)
+        room.warnings = warnings
         try:
             player = room.add_player(name, is_host=True)
         except GameError:
