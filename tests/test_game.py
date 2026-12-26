@@ -1,0 +1,169 @@
+import asyncio
+
+import pytest
+from conftest import make
+
+from app.brain import DemoBrain
+from app.models import Grade
+from app.rooms import GameError, Rooms
+from app.timing import TimingStore
+
+
+class Socket:
+    def __init__(self):
+        self.messages = []
+
+    async def send_json(self, data):
+        self.messages.append(data)
+
+
+class Brain(DemoBrain):
+    def __init__(self, questions, grade=Grade(correctness=0.5)):
+        self.questions, self.grade = questions, grade
+
+    async def write_questions(self, pages, count, language):
+        return self.questions
+
+    async def grade_open(self, question, answer):
+        if isinstance(self.grade, Exception):
+            raise self.grade
+        return self.grade
+
+
+async def start(tmp_path, questions, names=("Ada", "Bob"), mode="race", **brain):
+    rooms = Rooms(Brain(questions, **brain), TimingStore(str(tmp_path / "t.db")))
+    room = rooms.create(mode)
+    players = [room.add_player(name, is_host=i == 0) for i, name in enumerate(names)]
+    for player in players:
+        player.sockets.add(Socket())
+    await room.prepare([], 1, "")
+    await room.next(players[0], -1)
+    return room, players
+
+
+async def settle():
+    for _ in range(20):
+        await asyncio.sleep(0)
+
+
+def last(player):
+    return next(iter(player.sockets)).messages[-1]
+
+
+def test_answers_stay_secret_until_everybody_answered(tmp_path):
+    async def run():
+        room, (ada, bob) = await start(tmp_path, [make()])
+        await room.answer(ada, 0, [0], None)
+        view = last(bob)
+        assert view["state"] == "question" and "reveal" not in view and "correct" not in str(view)
+        assert next(p for p in view["players"] if p["name"] == "Ada")["answered"]
+        await room.answer(bob, 0, [1], None)
+        await settle()
+        assert last(bob)["reveal"]["correct"] == room.question.correct
+        assert ada.score > 1000 and bob.score == 0
+    asyncio.run(run())
+
+
+def test_only_the_first_answer_counts(tmp_path):
+    async def run():
+        room, (ada, _) = await start(tmp_path, [make()])
+        await room.answer(ada, 0, [1], None)
+        await room.answer(ada, 0, [0], None)
+        assert ada.answers[0].picked == [1]
+    asyncio.run(run())
+
+
+@pytest.mark.parametrize("picked", [None, "0", [9], [-1], [True], [[0]], []])
+def test_nonsense_answers_are_refused(tmp_path, picked):
+    async def run():
+        room, (ada, _) = await start(tmp_path, [make()])
+        with pytest.raises(GameError):
+            await room.answer(ada, 0, picked, None)
+        assert not ada.answers
+    asyncio.run(run())
+
+
+def test_time_runs_out(tmp_path, monkeypatch):
+    monkeypatch.setattr("app.rooms.NETWORK_GRACE", 0)
+    monkeypatch.setattr("app.rooms.time_limit", lambda *_: 0.02)
+
+    async def run():
+        room, (ada, bob) = await start(tmp_path, [make()])
+        await room.answer(ada, 0, [0], None)
+        await asyncio.sleep(0.1)
+        assert room.state == "reveal" and bob.score == 0
+        assert room.missed(bob) == room.questions and not room.missed(ada)
+    asyncio.run(run())
+
+
+def test_double_tap_does_not_skip_a_question(tmp_path):
+    async def run():
+        room, (ada, bob) = await start(tmp_path, [make(), make(prompt="2"), make(prompt="3")])
+        for player in (ada, bob):
+            await room.answer(player, 0, [0], None)
+        await settle()
+        await room.next(ada, 0)
+        await room.next(ada, 0)
+        assert room.index == 1
+        with pytest.raises(GameError):
+            await room.next(bob, 1)
+        ada.sockets.clear()
+        await room.close_if_complete()
+        await room.answer(bob, 1, [0], None)
+        await settle()
+        await room.next(bob, 1)  # the host is gone, so Bob may go on
+        assert room.index == 2
+    asyncio.run(run())
+
+
+def test_appeal_needs_a_majority_of_the_others(tmp_path):
+    async def run():
+        room, (ada, bob, cem) = await start(tmp_path, [make("open")], ("Ada", "Bob", "Cem"))
+        for player in (ada, bob, cem):
+            await room.answer(player, 0, None, "last in")
+        await settle()
+        assert ada.score == 500
+        await room.vote(bob, ada.id, True)
+        assert not ada.answers[0].votes  # no appeal yet
+        await room.appeal(ada)
+        await room.vote(ada, ada.id, True)
+        await room.vote(bob, ada.id, True)
+        assert ada.score == 500
+        await room.vote(cem, ada.id, True)
+        assert ada.score == 1000 and bob.score == 500
+    asyncio.run(run())
+
+
+def test_failed_grading_does_not_stop_the_game(tmp_path):
+    async def run():
+        room, (ada,) = await start(
+            tmp_path, [make("open")], ("Ada",), "solo", grade=RuntimeError("AI is down"))
+        await room.answer(ada, 0, None, "last in, first out")
+        await settle()
+        assert room.state == "reveal" and ada.answers[0].correctness is None
+        await room.appeal(ada)
+        assert ada.score == 1000
+    asyncio.run(run())
+
+
+def test_equal_points_go_to_the_faster_player(tmp_path):
+    async def run():
+        room, (ada, bob) = await start(tmp_path, [make("open")], grade=Grade(correctness=1))
+        await room.answer(ada, 0, None, "x")
+        await room.answer(bob, 0, None, "x")
+        await settle()
+        ada.answers[0].elapsed, bob.answers[0].elapsed = 9, 4
+        assert ada.score == bob.score and room.ranking() == [bob, ada]
+    asyncio.run(run())
+
+
+def test_joining_rules(tmp_path):
+    async def run():
+        room, _ = await start(tmp_path, [make()])
+        with pytest.raises(GameError, match="already started"):
+            room.add_player("Late")
+        room.state = "lobby"
+        for name in ("ada", " ", "x" * 21):
+            with pytest.raises(GameError):
+                room.add_player(name)
+    asyncio.run(run())

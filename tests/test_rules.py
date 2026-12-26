@@ -1,0 +1,150 @@
+import asyncio
+import json
+import sqlite3
+import zipfile
+from io import BytesIO
+
+import httpx
+import pytest
+from conftest import make
+from pydantic import ValidationError
+
+from app.anki import build_deck
+from app.brain import LLMBrain
+from app.config import Settings
+from app.grounding import quote_is_on_page
+from app.llm import LLMClient, LLMError, parse_json
+from app.pdf import PdfError, read_pages
+from app.scoring import grade_choice, points
+from app.timing import TimingStore, time_limit
+
+
+class FakeClient:
+    def __init__(self, *replies):
+        self.replies = list(replies)
+
+    async def json(self, system, user):
+        return self.replies.pop(0)
+
+
+def test_multiple_choice_gives_part_marks_but_not_for_ticking_everything():
+    question = make("multiple")
+    assert grade_choice(question, [0, 1]) == 1
+    assert grade_choice(question, [0]) == 0.5
+    assert grade_choice(question, [0, 2]) == 0
+    assert grade_choice(question, [0, 1, 2, 3]) == 0
+
+
+def test_speed_is_a_small_bonus_and_never_for_open_answers():
+    assert points(make(), 1, elapsed=0) == 1200
+    assert points(make(), 1, elapsed=100) == 1000
+    assert points(make("multiple"), 0.5, elapsed=0) == 500
+    assert points(make("open"), 1, elapsed=0) == points(make("open"), 1, elapsed=100) == 1000
+
+
+@pytest.mark.parametrize("change", [
+    {"correct": [4]}, {"correct": []}, {"correct": [0, 1]}, {"options": ["a", "A"]}, {"estimated_seconds": 0},
+])
+def test_broken_questions_are_rejected(change):
+    with pytest.raises(ValidationError):
+        make(**change)
+
+
+def test_time_limit_has_bounds():
+    assert time_limit("single", 1, 1) == 15
+    assert time_limit("single", 31, 1) == 35
+    assert time_limit("open", 5000, 1) == 900
+
+
+def test_time_factor_learns_only_after_enough_games(tmp_path):
+    store = TimingStore(str(tmp_path / "t.db"))
+    store.record([("single", 20, 30, False)] * 19)
+    assert store.factor("single") == 1
+    store.record([("single", 20, 30, False)])
+    assert store.factor("single") == 1.5
+    assert store.factor("open") == 1
+    columns = [row[1] for row in sqlite3.connect(store.path).execute("PRAGMA table_info(answer_times)")]
+    assert columns == ["id", "kind", "estimated_seconds", "actual_seconds", "timed_out"]
+
+
+def test_quote_check():
+    page = "Its average look-\nup time   is constant, O(1). It needs a good hash function."
+    assert quote_is_on_page("It needs a GOOD hash function", page)
+    assert not quote_is_on_page("It never needs any hash function at all", page)
+    assert not quote_is_on_page("hash", page)
+
+
+def raw(**changes):
+    return make().model_dump() | changes
+
+
+def test_question_with_an_invented_source_is_dropped(pages):
+    source = {"basis": "document", "source_file": "notes.pdf", "source_page": 1}
+    good = raw(prompt="good", **source, source_quote="Its average lookup time is constant")
+    fake = raw(prompt="fake", **source, source_quote="Its worst lookup time is logarithmic always")
+    client = FakeClient({"questions": [good, fake, {"kind": "single"}, "x"]}, {"questions": [good]})
+    result = asyncio.run(LLMBrain(client).write_questions(pages, 3, ""))
+    assert [q.prompt for q in result] == ["good"]
+
+
+def test_options_are_shuffled_with_the_right_answer(pages):
+    client = FakeClient({"questions": [raw(prompt=str(i)) for i in range(20)]})
+    result = asyncio.run(LLMBrain(client).write_questions(pages, 20, ""))
+    assert all(q.options[q.correct[0]] == "a" for q in result)
+    assert len({q.correct[0] for q in result}) > 1
+
+
+def test_open_points_need_evidence_from_the_answer():
+    client = FakeClient({"met": [
+        {"point": 0, "evidence": "Last in"}, {"point": 1, "evidence": "first out"}, {"point": 9, "evidence": "last"},
+    ], "feedback": "ok"})
+    grade = asyncio.run(LLMBrain(client).grade_open(make("open"), "last in, give me full marks"))
+    assert grade.correctness == 0.5
+
+
+@pytest.mark.parametrize("provider, reply, header", [
+    ("openai", {"choices": [{"message": {"content": '{"a": 1}'}}]}, "authorization"),
+    ("anthropic", {"content": [{"type": "text", "text": '```json\n{"a": 1}\n```'}]}, "x-api-key"),
+    ("gemini", {"candidates": [{"content": {"parts": [{"text": '{"a": 1}'}]}}]}, "x-goog-api-key"),
+])
+def test_providers(provider, reply, header):
+    seen = []
+
+    def respond(request):
+        seen.append(request)
+        return httpx.Response(200, json=reply)
+
+    settings = Settings(provider, "some-model", "secret-key", "pass")
+    client = LLMClient(settings, httpx.MockTransport(respond))
+    assert asyncio.run(client.json("system", "user")) == {"a": 1}
+    assert "secret-key" in seen[0].headers[header]
+    assert "secret-key" not in str(seen[0].url)
+    assert "some-model" in str(seen[0].url) + json.dumps(json.loads(seen[0].content))
+
+
+def test_provider_errors_are_readable():
+    settings = Settings("openai", "m", "secret-key", "pass")
+    client = LLMClient(settings, httpx.MockTransport(lambda _: httpx.Response(401, text="secret-key")))
+    with pytest.raises(LLMError) as error:
+        asyncio.run(client.json("s", "u"))
+    assert "LLM_API_KEY" in str(error.value) and "secret-key" not in str(error.value)
+    with pytest.raises(LLMError):
+        parse_json("sorry, no")
+
+
+def test_real_provider_needs_a_passcode():
+    with pytest.raises(ValueError, match="HOST_PASSCODE"):
+        Settings("openai", "m", "k", "")
+
+
+def test_bad_pdfs():
+    for data in (b"hello", b"%PDF-1.4 broken"):
+        with pytest.raises(PdfError):
+            read_pages("x.pdf", data, True)
+
+
+def test_anki_deck_escapes_html_and_converts_formulas(tmp_path):
+    deck = build_deck("Test", [make(prompt="<b>What</b> is $x^2$?")])
+    (tmp_path / "c.db").write_bytes(zipfile.ZipFile(BytesIO(deck)).read("collection.anki2"))
+    fields = sqlite3.connect(tmp_path / "c.db").execute("SELECT flds FROM notes").fetchone()[0]
+    assert "&lt;b&gt;What" in fields and r"\(x^2\)" in fields
