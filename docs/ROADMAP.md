@@ -17,7 +17,8 @@ Last updated: 26 December 2026
 - [x] Questions in English or in the language of the PDFs
 - [x] OpenAI, Anthropic and Gemini support, and a demo mode without an AI
 - [x] Missed questions as an Anki deck
-- [x] 49 automated tests, and two games played in Chrome
+- [x] Players return to a running game with the same name and score after closing the tab
+- [x] 52 automated tests, and two games played in Chrome
 
 ## Next: first public release
 
@@ -27,7 +28,8 @@ In this order. The release is ready when all of them are done.
    questions are good, wrong or trivial, whether the time limits fit, and what one game costs.
    Improve the prompts in `app/brain.py` with these notes.
 2. [ ] **Play on real phones.** Test Safari on iPhone and Chrome on Android over the same
-   Wi-Fi: joining, typing a long answer, locking the phone and coming back.
+   Wi-Fi: joining, typing a long answer, locking the phone and coming back, and closing the
+   tab during a question and opening the link again.
 3. [x] **Run the tests on GitHub.** Add a GitHub Actions workflow that runs `pytest` for
    every pull request.
 4. [ ] **Put it online.** Build the Docker image, choose a host that supports WebSockets,
@@ -49,6 +51,7 @@ In this order. The release is ready when all of them are done.
 - Requests to the real OpenAI, Anthropic and Gemini services: the tests use simulated replies
 - The Docker image and public hosting
 - Safari on iPhone
+- Returning after closing the tab on a real phone: only tested in Chromium with emulated phones
 
 ## Decisions
 
@@ -56,6 +59,7 @@ In this order. The release is ready when all of them are done.
 |---|---|
 | Rooms live in memory, not in a database | They last for hours, and uploaded material should not be stored |
 | The database only keeps anonymous answer times | Enough to correct the time limits, nothing personal |
+| The browser keeps each player's secret token for three hours, and the token is the only way back | A name or room code would let others take over an offline player. A different browser or a closed private window cannot return |
 | Creating a room needs a passcode with a real AI | Each room costs API credit |
 | The host does not see the questions first | The host plays too |
 | Written answers need the player's own words as evidence for each point | Blunts answers that try to talk the AI into full marks |

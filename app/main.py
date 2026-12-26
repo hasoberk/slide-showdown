@@ -34,6 +34,9 @@ SECURITY_HEADERS = {
     "X-Content-Type-Options": "nosniff",
     "Referrer-Policy": "no-referrer",
 }
+# The browser may keep a copy, but asks each time whether it is still current. Without this it
+# guesses, and can run the old page against a new server for hours after an update.
+CACHE_HEADERS = {"Cache-Control": "no-cache"}
 
 
 class JoinRequest(BaseModel):
@@ -73,7 +76,7 @@ def create_app(settings: Settings | None = None, brain: Brain | None = None) -> 
             if int(length) > MAX_UPLOAD:
                 return JSONResponse({"detail": f"The files are larger than {MAX_UPLOAD // 1024**2} MB together."}, 413)
         response = await call_next(request)
-        response.headers.update(SECURITY_HEADERS)
+        response.headers.update(SECURITY_HEADERS | CACHE_HEADERS)
         return response
 
     @app.exception_handler(GameError)

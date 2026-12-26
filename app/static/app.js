@@ -50,12 +50,32 @@ function tell(message, sticky = false) {
   if (message && !sticky) noticeTimer = setTimeout(() => (notice.hidden = true), 5000);
 }
 
+// A seat is { code, token, name, saved }: the secret token that proves who a player is.
+// sessionStorage keeps two players in two tabs apart, but it is lost when the tab is closed.
+// localStorage survives that, so a player can come back to a running game.
+const SEAT_LIFETIME = 3 * 60 * 60 * 1000; // rooms live this long, see ROOM_LIFETIME in rooms.py
 const store = {
-  get(code) {
+  tabToken(code) {
     try { return sessionStorage.getItem(`room-${code}`); } catch { return null; }
   },
-  set(code, token) {
-    try { sessionStorage.setItem(`room-${code}`, token); } catch { /* private mode */ }
+  seats() {
+    try {
+      return JSON.parse(localStorage.getItem("seats") ?? "[]").filter((seat) => Date.now() - seat.saved < SEAT_LIFETIME);
+    } catch { return []; }
+  },
+  write(seats) {
+    try { localStorage.setItem("seats", JSON.stringify(seats)); } catch { /* storage is blocked */ }
+  },
+  useInTab({ code, token }) {
+    try { sessionStorage.setItem(`room-${code}`, token); } catch { /* storage is blocked */ }
+  },
+  add({ code, token, name }) {
+    this.useInTab({ code, token });
+    this.write([...this.seats(), { code, token, name, saved: Date.now() }]);
+  },
+  forget({ code, token }) {
+    try { sessionStorage.removeItem(`room-${code}`); } catch { /* storage is blocked */ }
+    this.write(this.seats().filter((seat) => seat.token !== token));
   },
 };
 
@@ -85,7 +105,11 @@ function home(tab = "create", code = "") {
   roomLabel.textContent = "";
   const tabButton = (name, text) =>
     el("button", { type: "button", "aria-pressed": String(tab === name), onclick: () => home(name) }, text);
+  const seats = store.seats().filter((seat) => !code || seat.code === code);
   show(`home-${tab}`,
+    seats.length > 0 && el("section", { className: "seats" },
+      el("h2", {}, "You are already in a game"),
+      seats.map((seat) => el("button", { type: "button", className: "main", onclick: () => comeBack(seat) }, `Go back to room ${seat.code} as ${seat.name}`))),
     el("h1", {}, "Your past exams, played against your friends"),
     el("p", {}, "Upload past exams and slides. Everybody gets the same new questions at the same time."),
     config.demo && el("p", { className: "warning" }, el("strong", {}, "Demo mode, no AI. "), "Questions only ask about definitions in your PDFs. For real exam questions, set an AI key as the README explains."),
@@ -146,7 +170,7 @@ async function submit(event, button, action) {
   button.textContent = "Working, this can take a minute…";
   try {
     const joined = await (await action(event.target)).json();
-    store.set(joined.code, joined.token);
+    store.add({ ...joined, name: event.target.elements.name.value.trim() });
     history.replaceState(null, "", `/#${joined.code}`);
     connect(joined);
   } catch (error) {
@@ -157,6 +181,12 @@ async function submit(event, button, action) {
 }
 
 // --- connection ----------------------------------------------------------------
+
+function comeBack(seat) {
+  store.useInTab(seat);
+  history.replaceState(null, "", `/#${seat.code}`);
+  connect(seat);
+}
 
 function connect(next) {
   session = next;
@@ -174,6 +204,7 @@ function connect(next) {
   ws.onclose = ({ code }) => {
     if (socket !== ws) return;
     if (code === 4004) {
+      store.forget(session);
       session = null;
       history.replaceState(null, "", "/");
       home("join");
@@ -232,7 +263,7 @@ function lobby() {
 
 function failed() {
   show("failed", el("h1", {}, "That did not work"), el("p", {}, state.error),
-    el("button", { className: "main", onclick: () => { session = socket = null; history.replaceState(null, "", "/"); home(); } }, "Start again"));
+    el("button", { className: "main", onclick: () => { store.forget(session); session = socket = null; history.replaceState(null, "", "/"); home(); } }, "Start again"));
 }
 
 const kindText = { single: "One answer", multiple: "Several answers can be right", open: "Write your answer" };
@@ -381,8 +412,11 @@ async function download() {
 async function start() {
   try { config = await (await request("/api/config")).json(); } catch (error) { tell(error.message); }
   const code = location.hash.slice(1).toUpperCase();
-  const token = code && store.get(code);
+  const token = code && store.tabToken(code);
+  const seats = store.seats().filter((seat) => seat.code === code);
   if (token) connect({ code, token });
+  // Two players can share a browser. Then the page asks who is back instead of guessing.
+  else if (seats.length === 1) comeBack(seats[0]);
   else home(code ? "join" : "create", code);
 }
 addEventListener("hashchange", () => location.reload());
