@@ -77,6 +77,59 @@ def test_wrong_token_cannot_connect(client):
         assert socket.receive()["code"] == 4004
 
 
+def test_a_player_comes_back_to_a_running_game(client):
+    host = create(client).json()
+    code = host["code"]
+    guest = client.post(f"/api/rooms/{code}/players", json={"name": "Bob"}).json()
+    room = client.app.state.rooms.get(code)
+    with client.websocket_connect(f"/ws/{code}") as a:
+        a.send_json({"token": host["token"]})
+        wait_for(a, "lobby")
+        with client.websocket_connect(f"/ws/{code}") as b:
+            b.send_json({"token": guest["token"]})
+            wait_for(b, "lobby")
+            a.send_json({"type": "next", "index": -1})
+            wait_for(b, "question")
+            for socket in (a, b):
+                socket.send_json({"type": "answer", "index": 0, "picked": room.questions[0].correct})
+            before = wait_for(b, "reveal")
+        a.send_json({"type": "next", "index": 0})
+        wait_for(a, "question")
+
+        with client.websocket_connect(f"/ws/{code}") as b:
+            b.send_json({"token": guest["token"]})
+            after = wait_for(b, "question")
+            score = {p["id"]: p["score"] for p in before["players"]}[before["you"]["id"]]
+            me = next(p for p in after["players"] if p["id"] == after["you"]["id"])
+            assert after["index"] == 1 and len(after["players"]) == 2
+            assert (me["id"], me["name"], me["score"]) == (before["you"]["id"], "Bob", score)
+            assert score > 0
+            b.send_json({"type": "answer", "index": 1, "picked": [0]})
+            while not after["mine"]:
+                after = wait_for(b, "question")
+
+
+def test_nobody_can_take_the_place_of_an_offline_player(client):
+    host, other = create(client).json(), create(client).json()
+    code = host["code"]
+    guest = client.post(f"/api/rooms/{code}/players", json={"name": "Bob"}).json()
+    with client.websocket_connect(f"/ws/{code}") as a:
+        a.send_json({"token": host["token"]})
+        lobby = wait_for(a, "lobby")
+        # Neither the name nor anything that the other players can see is enough.
+        assert client.post(f"/api/rooms/{code}/players", json={"name": "bob"}).status_code == 400
+        a.send_json({"type": "next", "index": -1})
+        question = wait_for(a, "question")
+        assert client.post(f"/api/rooms/{code}/players", json={"name": "Bob"}).status_code == 400
+        assert guest["token"] not in str(lobby) + str(question)
+        bob = next(p for p in question["players"] if p["name"] == "Bob")
+        assert not bob["online"]
+        for guess in (bob["id"], "Bob", "", None, other["token"]):
+            with client.websocket_connect(f"/ws/{code}") as socket:
+                socket.send_json({"token": guess})
+                assert socket.receive()["code"] == 4004
+
+
 def test_bad_uploads(client):
     assert create(client, content=b"not a pdf").status_code == 400
     assert "selectable text" in create(client, content=pdf([])).json()["detail"]
