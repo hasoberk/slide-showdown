@@ -30,7 +30,7 @@ In this order. The release is ready when all of them are done.
 2. [ ] **Play on real phones.** Test Safari on iPhone and Chrome on Android over the same
    Wi-Fi: joining, typing a long answer, locking the phone and coming back, and closing the
    tab during a question and opening the link again.
-3. [ ] **Run the tests on GitHub.** Add a GitHub Actions workflow that runs `pytest` for
+3. [x] **Run the tests on GitHub.** Add a GitHub Actions workflow that runs `pytest` for
    every pull request.
 4. [ ] **Put it online.** Build the Docker image, choose a host that supports WebSockets,
    and set the API key and a long `HOST_PASSCODE` as secrets.
