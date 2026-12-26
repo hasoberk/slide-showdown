@@ -18,7 +18,7 @@ Last updated: 26 December 2026
 - [x] OpenAI, Anthropic and Gemini support, and a demo mode without an AI
 - [x] Missed questions as an Anki deck
 - [x] Players return to a running game with the same name and score after closing the tab
-- [x] 51 automated tests, and two games played in Chrome
+- [x] 52 automated tests, and two games played in Chrome
 
 ## Next: first public release
 

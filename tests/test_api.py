@@ -158,6 +158,15 @@ def test_security_headers(client):
     assert "default-src 'self'" in client.get("/").headers["content-security-policy"]
 
 
+def test_an_updated_page_is_not_hidden_by_the_browser_cache(client):
+    for path in ("/", "/static/app.js"):
+        response = client.get(path)
+        assert response.headers["cache-control"] == "no-cache"
+        # An unchanged file is confirmed without sending it again.
+        etag = response.headers["etag"]
+    assert client.get("/static/app.js", headers={"If-None-Match": etag}).status_code == 304
+
+
 def test_thirty_files_and_one_bad_one(client):
     def upload(number):
         files = [("notes", ("same name.pdf", pdf(), "application/pdf"))] * (number - 1)
