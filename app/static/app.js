@@ -1,0 +1,389 @@
+const screen = document.getElementById("screen");
+const roomLabel = document.getElementById("room-label");
+const notice = document.getElementById("notice");
+
+let config = { needs_passcode: false, demo: false };
+let session = null; // { code, token }
+let socket = null;
+let state = null;
+let shown = ""; // which screen is drawn, so that typing survives other players' updates
+let deadline = 0;
+let clockTimer = 0;
+let retries = 0;
+
+// --- helpers -----------------------------------------------------------------
+
+// Lets callers write `condition && node` and pass nested lists.
+const present = (children) => children.flat(Infinity).filter((child) => child != null && child !== false);
+
+// All text goes in as text nodes, never as HTML: names, answers and PDFs are untrusted.
+function el(tag, props = {}, ...children) {
+  const node = document.createElement(tag);
+  for (const [key, value] of Object.entries(props)) {
+    if (key.startsWith("on")) node.addEventListener(key.slice(2), value);
+    else if (key in node && key !== "list") node[key] = value;
+    else node.setAttribute(key, value);
+  }
+  node.append(...present(children));
+  return node;
+}
+
+function show(name, ...children) {
+  const changed = shown !== name;
+  shown = name;
+  screen.replaceChildren(...present(children));
+  renderMathInElement(screen, {
+    delimiters: [{ left: "$$", right: "$$", display: true }, { left: "$", right: "$", display: false }],
+    throwOnError: false,
+  });
+  if (changed) {
+    scrollTo(0, 0);
+    screen.focus({ preventScroll: true });
+  }
+}
+
+let noticeTimer = 0;
+function tell(message, sticky = false) {
+  clearTimeout(noticeTimer);
+  notice.textContent = message;
+  notice.hidden = !message;
+  if (message && !sticky) noticeTimer = setTimeout(() => (notice.hidden = true), 5000);
+}
+
+const store = {
+  get(code) {
+    try { return sessionStorage.getItem(`room-${code}`); } catch { return null; }
+  },
+  set(code, token) {
+    try { sessionStorage.setItem(`room-${code}`, token); } catch { /* private mode */ }
+  },
+};
+
+async function request(path, options) {
+  let response;
+  try {
+    response = await fetch(path, options);
+  } catch {
+    throw new Error("The server could not be reached.");
+  }
+  if (!response.ok) {
+    const body = await response.json().catch(() => ({}));
+    throw new Error(typeof body.detail === "string" ? body.detail : "Please check the form.");
+  }
+  return response;
+}
+
+const send = (message) => {
+  if (socket?.readyState === WebSocket.OPEN) return socket.send(JSON.stringify(message)), true;
+  tell("Not connected. Trying again…");
+  return false;
+};
+
+// --- home --------------------------------------------------------------------
+
+function home(tab = "create", code = "") {
+  roomLabel.textContent = "";
+  const tabButton = (name, text) =>
+    el("button", { type: "button", "aria-pressed": String(tab === name), onclick: () => home(name) }, text);
+  show(`home-${tab}`,
+    el("h1", {}, "Your past exams, played against your friends"),
+    el("p", {}, "Upload past exams and slides. Everybody gets the same new questions at the same time."),
+    config.demo && el("p", { className: "warning" }, el("strong", {}, "Demo mode, no AI. "), "Questions only ask about definitions in your PDFs. For real exam questions, set an AI key as the README explains."),
+    el("div", { className: "tabs" }, tabButton("create", "Create a room"), tabButton("join", "Join a room")),
+    tab === "create" ? createForm() : joinForm(code));
+}
+
+function field(id, text, input, hint) {
+  input.id = id;
+  input.name = id;
+  return el("div", {}, el("label", { htmlFor: id }, text), input, hint && el("span", { className: "soft" }, hint));
+}
+
+function createForm() {
+  const button = el("button", { className: "main" }, "Create room");
+  const option = (value, text) => el("option", { value }, text);
+  return el("form", { onsubmit: (event) => submit(event, button, async (form) => {
+      const data = new FormData(form);
+      // Browsers send an empty file for an empty file input.
+      for (const key of ["exams", "notes"]) {
+        const files = data.getAll(key).filter((file) => file.size);
+        data.delete(key);
+        files.forEach((file) => data.append(key, file));
+      }
+      if (!data.has("exams") && !data.has("notes")) throw new Error("Add at least one PDF.");
+      return request("/api/rooms", { method: "POST", body: data });
+    }) },
+    el("div", { className: "pair" },
+      field("exams", "Past exams (PDF)", el("input", { type: "file", accept: "application/pdf,.pdf", multiple: true }), "Set the style and the topics. Up to 30 PDFs in total"),
+      field("notes", "Slides or notes (PDF)", el("input", { type: "file", accept: "application/pdf,.pdf", multiple: true }), "Used to check the answers")),
+    el("div", { className: "pair" },
+      field("name", "Your name", el("input", { required: true, maxLength: 20, autocomplete: "nickname" })),
+      field("mode", "Play", el("select", {}, option("race", "With friends"), option("solo", "Alone")))),
+    el("div", { className: "pair" },
+      field("count", "Questions", el("input", { type: "number", min: 3, max: 20, value: 8, required: true })),
+      field("language", "Question language", el("select", { disabled: config.demo }, option("pdf", "Same as the PDFs"), option("en", "English")), config.demo && "Demo mode cannot translate")),
+    config.needs_passcode && field("passcode", "Host passcode", el("input", { type: "password", required: true, autocomplete: "off" })),
+    button);
+}
+
+function joinForm(code) {
+  const button = el("button", { className: "main" }, "Join");
+  return el("form", { onsubmit: (event) => submit(event, button, (form) =>
+      request(`/api/rooms/${encodeURIComponent(form.code.value.trim())}/players`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ name: form.elements.name.value }),
+      })) },
+    field("code", "Room code", el("input", { required: true, maxLength: 6, value: code, autocomplete: "off", autocapitalize: "characters" })),
+    field("name", "Your name", el("input", { required: true, maxLength: 20, autocomplete: "nickname" })),
+    button);
+}
+
+async function submit(event, button, action) {
+  event.preventDefault();
+  const text = button.textContent;
+  button.disabled = true;
+  button.textContent = "Working, this can take a minute…";
+  try {
+    const joined = await (await action(event.target)).json();
+    store.set(joined.code, joined.token);
+    history.replaceState(null, "", `/#${joined.code}`);
+    connect(joined);
+  } catch (error) {
+    tell(error.message);
+    button.disabled = false;
+    button.textContent = text;
+  }
+}
+
+// --- connection ----------------------------------------------------------------
+
+function connect(next) {
+  session = next;
+  const ws = new WebSocket(`${location.protocol === "https:" ? "wss" : "ws"}://${location.host}/ws/${session.code}`);
+  socket = ws;
+  ws.onopen = () => ws.send(JSON.stringify({ token: session.token }));
+  ws.onmessage = ({ data }) => {
+    const message = JSON.parse(data);
+    if (message.type === "error") return tell(message.message);
+    if (retries) tell("");
+    retries = 0;
+    state = message;
+    draw();
+  };
+  ws.onclose = ({ code }) => {
+    if (socket !== ws) return;
+    if (code === 4004) {
+      session = null;
+      history.replaceState(null, "", "/");
+      home("join");
+      return tell("This room is gone.");
+    }
+    tell("Connection lost. Trying again…", true);
+    setTimeout(() => socket === ws && connect(session), Math.min(8000, 500 * 2 ** retries++));
+  };
+}
+
+// A phone that wakes up should not wait for the next retry.
+document.addEventListener("visibilitychange", () => {
+  if (!document.hidden && session && socket?.readyState === WebSocket.CLOSED) connect(session);
+});
+
+// --- game screens --------------------------------------------------------------
+
+function draw() {
+  roomLabel.textContent = state.mode === "race" ? `Room ${state.code}` : "Solo";
+  clearInterval(clockTimer);
+  ({ preparing: lobby, lobby, failed, question, grading, reveal, finished })[state.state]();
+}
+
+const next = (text) =>
+  state.you.can_control
+    ? el("button", { className: "main wide", onclick: () => send({ type: "next", index: state.index }) }, text)
+    : el("p", { className: "soft" }, "Waiting for the host…");
+
+function players(detail) {
+  return el("ol", { className: "players" }, state.players.map((player, place) =>
+    el("li", { className: `${player.id === state.you.id ? "you" : ""} ${player.online ? "" : "off"}` },
+      el("span", {}, `${place + 1}`),
+      el("span", {}, player.name, player.online ? "" : " (offline)"),
+      el("span", {}, detail(player)))));
+}
+
+function lobby() {
+  const ready = state.state === "lobby";
+  const link = `${location.origin}/#${state.code}`;
+  const warnings = state.warnings.length > 0 && el("div", { className: "warning" }, el("strong", {}, "Some files were left out"), state.warnings.map((text) => el("div", {}, text)));
+  const status = ready ? `${state.total} questions are ready.` : "Reading your PDFs and writing questions…";
+  if (state.mode === "solo") return show("lobby", el("h1", {}, ready ? "Ready when you are" : "Preparing"), el("p", {}, status), warnings, ready && next("Start"));
+  show("lobby",
+    el("h1", {}, "Invite your friends"),
+    el("p", {}, "They open the link or type this code:"),
+    el("div", { className: "code" }, state.code),
+    el("button", { onclick: async () => {
+      try { await navigator.clipboard.writeText(link); tell("Link copied."); } catch { tell(link, true); }
+    } }, "Copy link"),
+    el("h2", {}, "In the room"),
+    players((player) => (player.is_host ? "Host" : "")),
+    el("p", { style: "margin-top:20px" }, status),
+    warnings,
+    ready && next("Start the game"));
+}
+
+function failed() {
+  show("failed", el("h1", {}, "That did not work"), el("p", {}, state.error),
+    el("button", { className: "main", onclick: () => { session = socket = null; history.replaceState(null, "", "/"); home(); } }, "Start again"));
+}
+
+const kindText = { single: "One answer", multiple: "Several answers can be right", open: "Write your answer" };
+
+function top(right) {
+  return el("div", { className: "meta" },
+    el("span", {}, `Question ${state.index + 1} of ${state.total} · ${kindText[state.question.kind]}`), right);
+}
+
+function question() {
+  const name = `question-${state.index}-${Boolean(state.mine)}`;
+  deadline = performance.now() + state.question.seconds_left * 1000;
+  if (shown !== name) {
+    const { kind, prompt, options } = state.question;
+    const input = kind === "open"
+      ? el("textarea", { id: "text", maxLength: 3000, "aria-label": "Your answer", disabled: Boolean(state.mine), value: state.mine?.text ?? "" })
+      : el("div", { className: "choices" }, options.map((option, index) =>
+          el("label", { className: "choice" },
+            el("input", { type: kind === "single" ? "radio" : "checkbox", name: "pick", value: index, disabled: Boolean(state.mine), checked: state.mine?.picked.includes(index) ?? false }),
+            el("span", {}, option))));
+    show(name,
+      top(el("span", { id: "clock", role: "timer" })),
+      el("div", { className: "bar" }, el("i")),
+      el("div", { className: "prompt" }, prompt),
+      input,
+      state.mine ? el("p", { id: "waiting", style: "margin-top:20px" }) : el("button", { className: "main wide", onclick: () => answer(false) }, "Send answer"));
+  }
+  const waiting = document.getElementById("waiting");
+  if (waiting) {
+    const left = state.players.filter((player) => player.online && !player.answered).map((player) => player.name);
+    waiting.textContent = left.length ? `Sent. Waiting for ${left.join(", ")}.` : "Sent.";
+  }
+  tick();
+  clockTimer = setInterval(tick, 200);
+}
+
+function tick() {
+  const seconds = Math.max(0, (deadline - performance.now()) / 1000);
+  const clock = document.getElementById("clock");
+  clock.textContent = `${Math.floor(Math.ceil(seconds) / 60)}:${String(Math.ceil(seconds) % 60).padStart(2, "0")}`;
+  clock.classList.toggle("late", seconds <= 5);
+  screen.querySelector(".bar i").style.transform = `scaleX(${seconds / state.question.time_limit})`;
+  if (!seconds) {
+    clearInterval(clockTimer);
+    if (!state.mine) answer(true); // whatever is there still counts
+  }
+}
+
+function answer(timeUp) {
+  const text = document.getElementById("text")?.value ?? "";
+  const picked = [...screen.querySelectorAll("[name=pick]:checked")].map((input) => Number(input.value));
+  if (!text.trim() && !picked.length) return timeUp || tell("Choose or write an answer first.");
+  send({ type: "answer", index: state.index, picked, text });
+}
+
+function grading() {
+  show("grading", top(), el("h1", {}, state.question.kind === "open" ? "Reading the answers…" : "Checking…"));
+}
+
+function reveal() {
+  const { question: q, reveal: r } = state;
+  const mine = r.results.find((result) => result.id === state.you.id);
+  const picked = state.mine?.picked ?? [];
+  const source = r.source.file ? `${r.source.file}, page ${r.source.page}` : "";
+  show(`reveal-${state.index}`,
+    top(),
+    el("div", { className: "mark" }, mine ? `+${mine.points}` : "0"),
+    el("div", { className: "prompt" }, q.prompt),
+    q.kind !== "open" && el("div", { className: "choices" }, q.options.map((option, index) => {
+      const right = r.correct.includes(index);
+      const wrong = !right && picked.includes(index);
+      // Notes only where they help: on the right answers and on the player's mistakes.
+      const note = (right || wrong) && r.option_notes[index];
+      return el("div", { className: `choice ${right ? "right" : wrong ? "wrong" : ""}` },
+        el("span", {}, option, note && el("span", { className: "note" }, note)),
+        el("b", {}, right ? (picked.includes(index) ? "Right" : "Correct answer") : wrong ? "Your pick" : ""));
+    })),
+    lesson(mine, q, r, source),
+    q.kind === "open" && r.results.length > 0 && [el("h2", {}, "Answers"), r.results.map(openResult)],
+    state.mode === "race" && [el("h2", {}, "Standings"), players((player) => player.score)],
+    next(state.index + 1 === state.total ? "See the result" : "Next question"));
+}
+
+// After a mistake this is the most important part of the screen, so it says so.
+function lesson(mine, q, r, source) {
+  const correct = mine?.correctness === 1;
+  return el("section", { className: correct ? "lesson" : "lesson missed" },
+    el("h2", {}, correct ? "Why this is right" : mine ? (r.basis === "document" ? "What the slide says" : "The right answer") : "You did not answer. This is the solution"),
+    el("p", {}, el("strong", {}, r.model_answer)),
+    r.explanation && el("p", {}, r.explanation),
+    q.kind === "open" && [el("p", {}, "A full answer mentions:"), el("ul", {}, r.rubric.map((point) =>
+      el("li", { className: mine?.missing.includes(point) ? "gap" : "" }, point, mine?.missing.includes(point) && " (missing in your answer)")))],
+    r.basis === "document"
+      ? el("blockquote", {}, el("q", {}, r.source.quote), el("div", { className: "soft" }, source))
+      : el("p", { className: "soft" }, `The PDFs do not contain this answer, the AI wrote it. Check it if it matters.${source ? ` Topic from ${source}.` : ""}`));
+}
+
+function openResult(result) {
+  const own = result.id === state.you.id;
+  const share = result.correctness === null ? "not graded" : `${Math.round(result.correctness * 100)}%`;
+  let action = null;
+  if (result.accepted) action = el("p", { className: "soft" }, "Appeal accepted.");
+  else if (own && result.appealed) action = el("p", { className: "soft" }, "Appeal sent. The others decide.");
+  else if (own && result.correctness !== 1)
+    action = el("button", { onclick: () => send({ type: "appeal" }) }, state.mode === "solo" ? "I was right" : "Appeal");
+  else if (!own && result.appealed) {
+    const vote = (agree, text) => el("button", { "aria-pressed": String(result.my_vote === agree), className: result.my_vote === agree ? "main" : "",
+      onclick: () => send({ type: "vote", player: result.id, agree }) }, text);
+    action = el("div", { className: "row" }, el("span", {}, `${result.name} thinks this is right. Do you agree?`), vote(true, "Yes"), vote(false, "No"));
+  }
+  return el("div", { className: "answer" },
+    el("strong", {}, `${result.name}: ${share}, ${result.points} points`),
+    el("p", {}, result.text), result.feedback && el("p", { className: "note" }, result.feedback), action);
+}
+
+function finished() {
+  const [first] = state.players;
+  const me = state.players.find((player) => player.id === state.you.id);
+  const title = state.mode === "solo" ? `${me.right} of ${state.total} right`
+    : !first.score ? "Nobody scored this time" : first.id === me.id ? "You win" : `${first.name} wins`;
+  show("finished",
+    el("h1", {}, title),
+    el("div", { className: "mark" }, `${me.score}`),
+    state.mode === "race" && players((player) => `${player.right}/${state.total} right · ${player.score}`),
+    state.mode === "race" && el("p", { className: "soft", style: "margin-top:12px" }, "On equal points, more right answers win, then less time."),
+    state.missed > 0
+      ? [el("h2", {}, "Learn what you missed"),
+         el("p", {}, `Your ${state.missed} missed ${state.missed === 1 ? "question" : "questions"} as cards for Anki.`),
+         el("button", { className: "main", onclick: download }, "Download Anki cards")]
+      : el("p", {}, "You missed nothing."));
+}
+
+async function download() {
+  try {
+    const response = await request(`/api/rooms/${state.code}/missed.apkg`, { headers: { "X-Player-Token": session.token } });
+    const url = URL.createObjectURL(await response.blob());
+    el("a", { href: url, download: `slide-showdown-${state.code}.apkg` }).click();
+    setTimeout(() => URL.revokeObjectURL(url), 10000);
+  } catch (error) {
+    tell(error.message);
+  }
+}
+
+// --- start --------------------------------------------------------------------
+
+async function start() {
+  try { config = await (await request("/api/config")).json(); } catch (error) { tell(error.message); }
+  const code = location.hash.slice(1).toUpperCase();
+  const token = code && store.get(code);
+  if (token) connect({ code, token });
+  else home(code ? "join" : "create", code);
+}
+addEventListener("hashchange", () => location.reload());
+start();
