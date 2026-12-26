@@ -10,10 +10,12 @@ from conftest import make
 from pydantic import ValidationError
 
 from app.anki import build_deck
-from app.brain import LLMBrain
+from app.brain import LLMBrain, select_pages
 from app.config import Settings
+from app.demo import DemoBrain, find_definitions
 from app.grounding import quote_is_on_page
 from app.llm import LLMClient, LLMError, parse_json
+from app.models import Page
 from app.pdf import PdfError, read_pages
 from app.scoring import grade_choice, points
 from app.timing import TimingStore, time_limit
@@ -23,8 +25,18 @@ class FakeClient:
     def __init__(self, *replies):
         self.replies = list(replies)
 
+        self.sent = []
+
     async def json(self, system, user):
-        return self.replies.pop(0)
+        self.sent.append(user)
+        reply = self.replies.pop(0)
+        if isinstance(reply, Exception):
+            raise reply
+        return reply
+
+
+def keep(*indexes):
+    return {"reviews": [{"index": i, "keep": True} for i in indexes]}
 
 
 def test_multiple_choice_gives_part_marks_but_not_for_ticking_everything():
@@ -82,13 +94,14 @@ def test_question_with_an_invented_source_is_dropped(pages):
     source = {"basis": "document", "source_file": "notes.pdf", "source_page": 1}
     good = raw(prompt="good", **source, source_quote="Its average lookup time is constant")
     fake = raw(prompt="fake", **source, source_quote="Its worst lookup time is logarithmic always")
-    client = FakeClient({"questions": [good, fake, {"kind": "single"}, "x"]}, {"questions": [good]})
+    client = FakeClient({"questions": [good, fake, {"kind": "single"}, "x"]}, keep(0),
+                        {"questions": [good]}, {"questions": []})
     result = asyncio.run(LLMBrain(client).write_questions(pages, 3, ""))
     assert [q.prompt for q in result] == ["good"]
 
 
 def test_options_are_shuffled_with_the_right_answer(pages):
-    client = FakeClient({"questions": [raw(prompt=str(i)) for i in range(20)]})
+    client = FakeClient({"questions": [raw(prompt=str(i)) for i in range(20)]}, keep(*range(20)))
     result = asyncio.run(LLMBrain(client).write_questions(pages, 20, ""))
     assert all(q.options[q.correct[0]] == "a" for q in result)
     assert len({q.correct[0] for q in result}) > 1
@@ -148,3 +161,55 @@ def test_anki_deck_escapes_html_and_converts_formulas(tmp_path):
     (tmp_path / "c.db").write_bytes(zipfile.ZipFile(BytesIO(deck)).read("collection.anki2"))
     fields = sqlite3.connect(tmp_path / "c.db").execute("SELECT flds FROM notes").fetchone()[0]
     assert "&lt;b&gt;What" in fields and r"\(x^2\)" in fields
+
+
+def test_reviewer_rejects_and_the_gap_is_filled(pages):
+    drafts = {"questions": [raw(prompt="worth it"), raw(prompt="trivia")]}
+    client = FakeClient(drafts, keep(0), {"questions": [raw(prompt="better")]}, keep(0))
+    result = asyncio.run(LLMBrain(client).write_questions(pages, 2, "en"))
+    assert [q.prompt for q in result] == ["worth it", "better"]
+    assert "in English" in client.sent[0] and "trivia" in client.sent[2]
+
+
+def test_a_failed_review_does_not_stop_the_game(pages):
+    client = FakeClient({"questions": [raw()]}, LLMError("down"))
+    assert len(asyncio.run(LLMBrain(client).write_questions(pages, 1, "pdf"))) == 1
+
+
+def test_option_notes_move_with_their_options(pages):
+    client = FakeClient({"questions": [raw(option_notes=["note a", "note b", "note c", "note d"])]}, keep(0))
+    [question] = asyncio.run(LLMBrain(client).write_questions(pages, 1, "pdf"))
+    assert question.option_notes == [f"note {option}" for option in question.options]
+
+
+def test_thirty_long_files_are_all_represented():
+    many = [Page(file=f"{f}.pdf", number=n, is_exam=f == 0, text=f"word{f} " * 500)
+            for f in range(30) for n in range(1, 40)]
+    chosen = select_pages(many)
+    assert sum(len(p.text) for p in chosen) <= 160_000
+    assert len({p.file for p in chosen}) == 30
+
+
+def test_pages_about_exam_topics_are_preferred():
+    exam = Page(file="exam.pdf", number=1, is_exam=True, text="Explain quicksort pivots")
+    notes = [Page(file="n.pdf", number=n, is_exam=False, text=f"filler{n} " * 50) for n in range(20)]
+    notes[13].text = "quicksort pivots " * 30
+    assert ("n.pdf", 13) in {(p.file, p.number) for p in select_pages([exam, *notes], 1300)}
+
+
+DEFINITIONS = """This is not a definition of anything at all here.
+Example: take the first number and add the second one to it.
+A stack is a structure that returns the newest element first.
+The heap is a tree in which every parent is smaller than its children.
+Hashing means turning a key into a position inside of an array.
+Recursion: solving a problem by calling the same function on a smaller input
+Professor Rossi teaches this course on Monday mornings in room five."""
+
+
+def test_demo_only_asks_about_definitions():
+    page = Page(file="n.pdf", number=1, is_exam=False, text=DEFINITIONS)
+    assert {d.term for d in find_definitions([page])} == {"stack", "heap", "Hashing", "Recursion"}
+    questions = asyncio.run(DemoBrain().write_questions([page], 8, "pdf"))
+    assert len(questions) == 4 and all("____" not in q.prompt for q in questions)
+    with pytest.raises(LLMError, match="AI key"):
+        asyncio.run(DemoBrain().write_questions([page.model_copy(update={"text": "Hello there."})], 3, "pdf"))

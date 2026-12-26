@@ -9,11 +9,11 @@ from app.config import Settings
 from app.main import create_app
 
 SENTENCES = [
-    "A stack returns the element that was inserted most recently.",
-    "A queue returns the element that has waited for the longest time.",
-    "Binary search needs a sorted array and halves the range every step.",
-    "A balanced search tree keeps insertion and deletion logarithmic.",
-    "Dynamic programming stores the results of overlapping smaller problems.",
+    "A stack is a structure that returns the newest element first.",
+    "A queue is a structure that returns the oldest element first.",
+    "Binary search is a method that halves a sorted range every step.",
+    "Dynamic programming means storing the results of smaller problems.",
+    "A graph is a set of nodes that are connected by edges.",
 ]
 
 
@@ -60,7 +60,8 @@ def test_a_whole_game(client):
                 view = wait_for(socket, "question")
                 assert view["index"] == index
                 socket.send_json({"type": "answer", "index": index, "picked": [0], "text": "some words"})
-            assert wait_for(a, "reveal")["reveal"]["source"]["page"] == 1
+            reveal = wait_for(a, "reveal")["reveal"]
+            assert reveal["source"]["page"] == 1 and reveal["source"]["quote"] in reveal["explanation"]
             wait_for(b, "reveal")
             a.send_json({"type": "next", "index": index})
         assert len(wait_for(a, "finished")["players"]) == 2
@@ -102,3 +103,19 @@ def test_passcode(tmp_path, monkeypatch):
 
 def test_security_headers(client):
     assert "default-src 'self'" in client.get("/").headers["content-security-policy"]
+
+
+def test_thirty_files_and_one_bad_one(client):
+    def upload(number):
+        files = [("notes", ("same name.pdf", pdf(), "application/pdf"))] * (number - 1)
+        return client.post("/api/rooms", data={"name": "Ada", "language": "en"},
+                           files=[*files, ("notes", ("scan.pdf", pdf([]), "application/pdf"))])
+    created = upload(30)
+    assert created.status_code == 200
+    room = client.app.state.rooms.get(created.json()["code"])
+    assert len(room.warnings) == 1 and "scan.pdf" in room.warnings[0]
+    assert upload(31).status_code == 400
+
+
+def test_unknown_language(client):
+    assert create(client, {"language": "Klingon"}).status_code == 422

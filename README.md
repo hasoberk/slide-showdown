@@ -1,18 +1,23 @@
 # Slide Showdown
 
-Upload past exams and slides, share a room link, and race your friends through new
-questions in the style of your own exam.
+Slide Showdown turns past exams and lecture slides into a live multiplayer quiz. Upload
+your PDFs, share a room link, and compete with your friends on new questions written in
+the style of your own exam.
 
 - **Three question types:** one answer, several answers, and written answers
 - **A time limit per question:** the AI estimates it, real games correct it
 - **Fair points:** being right gives up to 1000 points, speed at most 200 more, and written answers get no speed bonus
+- **Questions worth asking:** a second AI pass solves each question and drops trivia and wrong answers
+- **Learning from mistakes:** after a wrong answer, the page explains the right one from the slide it comes from
 - **Sources:** every answer shows the PDF page it comes from, or says that the AI wrote it
+- **Up to 30 PDFs**, with questions in English or in the language of the PDFs
 - **Appeals:** if a written answer was graded wrongly, the other players can overrule the AI
 - **Solo mode**, and your missed questions as an Anki deck
 
 ## Try it
 
-Needs Python 3.11 or newer. Demo mode needs no API key.
+Needs Python 3.11 or newer. Demo mode needs no API key, but it has no AI: it only
+asks about definitions it finds in the PDFs.
 
 ```sh
 python -m venv .venv
@@ -41,20 +46,23 @@ so a restart ends running games.
 ```
 PDF → pdf.py (text per page) → brain.py (LLM writes questions)
     → grounding.py (is the quoted source really on that page?)
+    → brain.py (LLM reviews: worth asking? answer right?)
     → rooms.py (question → grading → reveal, over WebSocket)
 ```
 
 | File | Job |
 |---|---|
 | `app/rooms.py` | Game state, timers, appeals, and what each player may see |
-| `app/brain.py` | Prompts, checks on what the LLM returns, demo mode |
+| `app/brain.py` | Prompts, page selection, checks on what the LLM returns |
+| `app/demo.py` | Questions without an AI |
 | `app/llm.py` | OpenAI, Anthropic and Gemini behind one function |
 | `app/scoring.py`, `app/timing.py` | Points and time limits |
 | `app/static/` | The page, in plain JavaScript |
 
 ## Privacy
 
-PDFs and rooms are kept in memory only and removed after three hours at most. Their text
+Questions and rooms are kept in memory only and removed after three hours at most.
+Large uploads pass through a temporary file that is deleted when the request ends. Their text
 goes to the AI provider you choose. The database stores question type, estimated time and
 actual time, without names or questions. Only upload files that you are allowed to share.
 
@@ -62,7 +70,7 @@ actual time, without names or questions. Only upload files that you are allowed 
 
 - Scanned PDFs (pictures of pages) and figures are not read
 - The source check proves that a quote exists, not that the answer is right
-- Very long PDFs are shortened before they go to the AI
+- If the PDFs do not fit into one prompt, the pages closest to the past exams are used
 
 ## Tests
 

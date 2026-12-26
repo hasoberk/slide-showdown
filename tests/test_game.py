@@ -3,7 +3,7 @@ import asyncio
 import pytest
 from conftest import make
 
-from app.brain import DemoBrain
+from app.demo import DemoBrain
 from app.models import Grade
 from app.rooms import GameError, Rooms
 from app.timing import TimingStore
