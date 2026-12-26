@@ -17,7 +17,9 @@ Last updated: 26 December 2026
 - [x] Questions in English or in the language of the PDFs
 - [x] OpenAI, Anthropic and Gemini support, and a demo mode without an AI
 - [x] Missed questions as an Anki deck
-- [x] 49 automated tests, and two games played in Chrome
+- [x] AI replies that hit the length limit: finished questions are kept, the missing ones are
+  written again, and the player gets a clear message if nothing could be saved
+- [x] 70 automated tests, and two games played in Chrome
 
 ## Next: first public release
 
@@ -25,7 +27,8 @@ In this order. The release is ready when all of them are done.
 
 1. [ ] **Try a real AI.** Play with real course material and one provider. Note how many
    questions are good, wrong or trivial, whether the time limits fit, and what one game costs.
-   Improve the prompts in `app/brain.py` with these notes.
+   Improve the prompts in `app/brain.py` with these notes. Start with 5 questions, then try 20:
+   the log says "cut off" when a reply hits the length limit.
 2. [ ] **Play on real phones.** Test Safari on iPhone and Chrome on Android over the same
    Wi-Fi: joining, typing a long answer, locking the phone and coming back.
 3. [ ] **Run the tests on GitHub.** Add a GitHub Actions workflow that runs `pytest` for
@@ -47,6 +50,8 @@ In this order. The release is ready when all of them are done.
 ## Not verified yet
 
 - Requests to the real OpenAI, Anthropic and Gemini services: the tests use simulated replies
+- How often a 20-question game hits the length limit. The estimate is 11,000 to 17,000 tokens
+  for the questions alone, and Anthropic replies are limited to 16,000 including thinking
 - The Docker image and public hosting
 - Safari on iPhone
 
@@ -59,4 +64,5 @@ In this order. The release is ready when all of them are done.
 | Creating a room needs a passcode with a real AI | Each room costs API credit |
 | The host does not see the questions first | The host plays too |
 | Written answers need the player's own words as evidence for each point | Blunts answers that try to talk the AI into full marks |
+| Anthropic replies stay at 16,000 tokens | A longer reply without streaming can lose its connection. If cut-off replies are common in the real trial, add streaming and raise the limit |
 | Plain JavaScript, no framework | Few screens, no build step, easy to read |
