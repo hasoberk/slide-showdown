@@ -175,6 +175,27 @@ def test_broken_json_that_was_not_cut_off_stays_a_different_error():
     assert not isinstance(error.value, TruncatedError)
 
 
+def test_a_busy_service_is_asked_again(monkeypatch):
+    monkeypatch.setattr("app.llm.RETRY_DELAYS", (0, 0))
+    replies = [httpx.Response(503), httpx.Response(429),
+               httpx.Response(200, json={"candidates": [{"content": {"parts": [{"text": '{"a": 1}'}]}}]})]
+    assert ask("gemini", lambda _: replies.pop(0)) == {"a": 1}
+
+
+@pytest.mark.parametrize("status, calls, hint", [(503, 3, "overloaded"), (400, 1, "try again"), (401, 1, "LLM_API_KEY")])
+def test_only_passing_errors_are_retried(monkeypatch, status, calls, hint):
+    monkeypatch.setattr("app.llm.RETRY_DELAYS", (0, 0))
+    seen = []
+
+    def respond(request):
+        seen.append(request)
+        return httpx.Response(status)
+
+    with pytest.raises(LLMError, match=hint):
+        ask("gemini", respond)
+    assert len(seen) == calls
+
+
 def test_a_slow_service_is_not_called_unreachable():
     def respond(request):
         raise httpx.ReadTimeout("slow", request=request)

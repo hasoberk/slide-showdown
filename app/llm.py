@@ -1,15 +1,24 @@
 """One small function per provider: send a prompt, get JSON text back."""
 
+import asyncio
 import json
+import logging
+import random
 
 import httpx
 
 from .config import Settings
 
+log = logging.getLogger(__name__)
+
 TIMEOUT = 180
 # Thinking counts towards this limit too. A higher value would need streaming, because
 # networks can drop a connection that stays silent for many minutes.
 ANTHROPIC_MAX_TOKENS = 16_000
+# Busy services often recover within seconds. 529 is how Anthropic says "overloaded".
+RETRY_STATUSES = {408, 429, 500, 502, 503, 504, 529}
+RETRY_DELAYS = (1, 2, 4, 8)
+OVERLOADED = "the model is overloaded, try again in a few minutes or change LLM_MODEL"
 
 
 class LLMError(Exception):
@@ -43,7 +52,8 @@ class LLMClient:
             # The response body can repeat parts of the request, so only the status is shown.
             status = error.response.status_code
             hint = {401: "check LLM_API_KEY", 403: "check LLM_API_KEY", 404: "check LLM_MODEL",
-                    429: "rate limit or no credit left"}.get(status, "try again")
+                    429: "rate limit or no credit left",
+                    503: OVERLOADED, 529: OVERLOADED}.get(status, "try again")
             raise LLMError(f"The AI service answered with error {status} ({hint}).") from error
         except httpx.ReadTimeout as error:
             raise LLMError("The AI service took too long to answer. Try fewer questions.") from error
@@ -59,7 +69,13 @@ class LLMClient:
             raise
 
     async def _post(self, url: str, headers: dict, body: dict, timeout: httpx.Timeout) -> dict:
-        response = await self.http.post(url, headers=headers, json=body, timeout=timeout)
+        for delay in (*RETRY_DELAYS, None):
+            response = await self.http.post(url, headers=headers, json=body, timeout=timeout)
+            if delay is None or response.status_code not in RETRY_STATUSES:
+                break
+            log.warning("The AI service answered with error %d, trying again", response.status_code)
+            # The random part keeps players who answered together from retrying together.
+            await asyncio.sleep(delay * random.uniform(1, 1.5))
         response.raise_for_status()
         return response.json()
 
