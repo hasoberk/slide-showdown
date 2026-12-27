@@ -146,6 +146,28 @@ def test_failed_grading_does_not_stop_the_game(tmp_path):
     asyncio.run(run())
 
 
+def test_slow_grading_does_not_stop_the_game(tmp_path, monkeypatch):
+    monkeypatch.setattr("app.rooms.GRADING_LIMIT", 0.02, raising=False)
+
+    async def run():
+        room, (ada, bob) = await start(tmp_path, [make("open")])
+
+        async def grade_open(_, text):
+            if text == "slow":
+                await asyncio.sleep(60)
+            return Grade(correctness=1)
+        room.brain.grade_open = grade_open
+        await room.answer(ada, 0, None, "slow")
+        await room.answer(bob, 0, None, "fast")
+        await asyncio.sleep(0.2)
+        assert room.state == "reveal" and bob.score == 1000
+        assert ada.answers[0].correctness is None and "appeal" in ada.answers[0].feedback
+        await room.appeal(ada)
+        await room.vote(bob, ada.id, True)
+        assert ada.score == 1000
+    asyncio.run(run())
+
+
 def test_equal_points_go_to_the_faster_player(tmp_path):
     async def run():
         room, (ada, bob) = await start(tmp_path, [make("open")], grade=Grade(correctness=1))
