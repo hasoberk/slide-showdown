@@ -1,11 +1,15 @@
+import json
 import time
 from io import BytesIO
 
+import httpx
 import pytest
 from fastapi.testclient import TestClient
 from reportlab.pdfgen import canvas
 
+from app.brain import LLMBrain
 from app.config import Settings
+from app.llm import LLMClient
 from app.main import create_app
 
 SENTENCES = [
@@ -68,6 +72,42 @@ def test_a_whole_game(client):
     path = f"/api/rooms/{host['code']}/missed.apkg"
     assert client.get(path, headers={"X-Player-Token": guest["token"]}).content[:2] == b"PK"
     assert client.get(path, headers={"X-Player-Token": "wrong"}).status_code == 403
+
+
+def open_room_with_replies(tmp_path, monkeypatch, *replies):
+    """Creates a room for three questions with an Anthropic service that sends these replies."""
+    monkeypatch.setattr("app.main.RECONNECT_GRACE", 0)
+    replies = iter(replies)
+
+    def respond(_):
+        text, stop_reason = next(replies)
+        return httpx.Response(200, json={"content": [{"type": "text", "text": text}], "stop_reason": stop_reason})
+
+    settings = Settings("anthropic", "m", "k", "pass", str(tmp_path / "t.db"))
+    brain = LLMBrain(LLMClient(settings, httpx.MockTransport(respond)))
+    with TestClient(create_app(settings, brain)) as client:
+        host = create(client, {"passcode": "pass"}).json()
+        with client.websocket_connect(f"/ws/{host['code']}") as socket:
+            socket.send_json({"token": host["token"]})
+            while (message := socket.receive_json())["state"] == "preparing":
+                pass
+            return message
+
+
+def test_a_room_opens_although_the_reply_was_cut_off(tmp_path, monkeypatch):
+    questions = json.dumps({"questions": [
+        {"kind": "single", "prompt": f"Question {n}", "options": ["a", "b"], "correct": [0],
+         "model_answer": "a", "estimated_seconds": 20} for n in range(6)
+    ]})
+    reviews = json.dumps({"reviews": [{"index": n, "keep": True} for n in range(5)]})
+    view = open_room_with_replies(
+        tmp_path, monkeypatch, (questions[:-40], "max_tokens"), (reviews, "end_turn"))
+    assert view["state"] == "lobby" and view["total"] == 3
+
+
+def test_a_room_that_cannot_open_says_why(tmp_path, monkeypatch):
+    view = open_room_with_replies(tmp_path, monkeypatch, *[("", "max_tokens")] * 3)
+    assert view["state"] == "failed" and "length limit" in view["error"]
 
 
 def test_wrong_token_cannot_connect(client):

@@ -6,43 +6,64 @@ import httpx
 
 from .config import Settings
 
-TIMEOUT = httpx.Timeout(180, connect=15)
+TIMEOUT = 180
+# Thinking counts towards this limit too. A higher value would need streaming, because
+# networks can drop a connection that stays silent for many minutes.
+ANTHROPIC_MAX_TOKENS = 16_000
 
 
 class LLMError(Exception):
     """Has a message that is safe to show to the user."""
 
 
+class TruncatedError(LLMError):
+    """The answer hit the length limit. `text` is the part that arrived, often half a JSON."""
+
+    def __init__(self, text: str):
+        super().__init__(
+            "The AI reached its length limit before it finished. "
+            "Try fewer questions, fewer PDFs or another model."
+        )
+        self.text = text
+
+
 class LLMClient:
     def __init__(self, settings: Settings, transport: httpx.AsyncBaseTransport | None = None):
         self.settings = settings
-        self.http = httpx.AsyncClient(timeout=TIMEOUT, transport=transport)
+        self.http = httpx.AsyncClient(transport=transport)
 
     async def close(self) -> None:
         await self.http.aclose()
 
-    async def json(self, system: str, user: str) -> dict:
+    async def json(self, system: str, user: str, timeout: float = TIMEOUT) -> dict:
         call = getattr(self, f"_{self.settings.provider}")
         try:
-            text = await call(system, user)
+            text, truncated = await call(system, user, httpx.Timeout(timeout, connect=15))
         except httpx.HTTPStatusError as error:
             # The response body can repeat parts of the request, so only the status is shown.
             status = error.response.status_code
             hint = {401: "check LLM_API_KEY", 403: "check LLM_API_KEY", 404: "check LLM_MODEL",
                     429: "rate limit or no credit left"}.get(status, "try again")
             raise LLMError(f"The AI service answered with error {status} ({hint}).") from error
+        except httpx.ReadTimeout as error:
+            raise LLMError("The AI service took too long to answer. Try fewer questions.") from error
         except httpx.HTTPError as error:
             raise LLMError("The AI service could not be reached.") from error
         except (KeyError, IndexError, TypeError, ValueError) as error:
             raise LLMError("The AI service sent an unexpected answer.") from error
-        return parse_json(text)
+        try:
+            return parse_json(text)
+        except LLMError as error:
+            if truncated:
+                raise TruncatedError(text) from error
+            raise
 
-    async def _post(self, url: str, headers: dict, body: dict) -> dict:
-        response = await self.http.post(url, headers=headers, json=body)
+    async def _post(self, url: str, headers: dict, body: dict, timeout: httpx.Timeout) -> dict:
+        response = await self.http.post(url, headers=headers, json=body, timeout=timeout)
         response.raise_for_status()
         return response.json()
 
-    async def _openai(self, system: str, user: str) -> str:
+    async def _openai(self, system: str, user: str, timeout: httpx.Timeout) -> tuple[str, bool]:
         data = await self._post(
             "https://api.openai.com/v1/chat/completions",
             {"Authorization": f"Bearer {self.settings.api_key}"},
@@ -54,23 +75,28 @@ class LLMClient:
                     {"role": "user", "content": user},
                 ],
             },
+            timeout,
         )
-        return data["choices"][0]["message"]["content"]
+        choice = data["choices"][0]
+        # The content is empty if the model spent the whole limit on reasoning.
+        return choice["message"].get("content") or "", choice.get("finish_reason") == "length"
 
-    async def _anthropic(self, system: str, user: str) -> str:
+    async def _anthropic(self, system: str, user: str, timeout: httpx.Timeout) -> tuple[str, bool]:
         data = await self._post(
             "https://api.anthropic.com/v1/messages",
             {"x-api-key": self.settings.api_key, "anthropic-version": "2023-06-01"},
             {
                 "model": self.settings.model,
-                "max_tokens": 16000,
+                "max_tokens": ANTHROPIC_MAX_TOKENS,
                 "system": system,
                 "messages": [{"role": "user", "content": user}],
             },
+            timeout,
         )
-        return "".join(part["text"] for part in data["content"] if part["type"] == "text")
+        text = "".join(part["text"] for part in data["content"] if part["type"] == "text")
+        return text, data.get("stop_reason") in ("max_tokens", "model_context_window_exceeded")
 
-    async def _gemini(self, system: str, user: str) -> str:
+    async def _gemini(self, system: str, user: str, timeout: httpx.Timeout) -> tuple[str, bool]:
         data = await self._post(
             "https://generativelanguage.googleapis.com/v1beta/models/"
             f"{self.settings.model}:generateContent",
@@ -80,8 +106,13 @@ class LLMClient:
                 "contents": [{"role": "user", "parts": [{"text": user}]}],
                 "generationConfig": {"responseMimeType": "application/json"},
             },
+            timeout,
         )
-        return "".join(p.get("text", "") for p in data["candidates"][0]["content"]["parts"])
+        candidate = data["candidates"][0]
+        truncated = candidate.get("finishReason") == "MAX_TOKENS"
+        # A cut-off answer can come without any parts. In every other case they must be there.
+        parts = candidate.get("content", {}).get("parts", []) if truncated else candidate["content"]["parts"]
+        return "".join(p.get("text", "") for p in parts), truncated
 
 
 def parse_json(text: str) -> dict:
@@ -94,3 +125,19 @@ def parse_json(text: str) -> dict:
     if not isinstance(data, dict):
         raise LLMError("The AI service did not return a JSON object.")
     return data
+
+
+def complete_items(text: str, key: str) -> list:
+    """The finished entries of the list `key` in a JSON text that stops in the middle."""
+    start = text.find("[", text.find(f'"{key}"')) if f'"{key}"' in text else -1
+    if start < 0:
+        return []
+    items, position, decoder = [], start + 1, json.JSONDecoder()
+    while True:
+        while position < len(text) and text[position] in " \t\r\n,":
+            position += 1
+        try:
+            item, position = decoder.raw_decode(text, position)
+        except ValueError:  # the entry that was cut off, or the end of the list
+            return items
+        items.append(item)

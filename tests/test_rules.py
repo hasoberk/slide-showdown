@@ -14,7 +14,7 @@ from app.brain import LLMBrain, select_pages
 from app.config import Settings
 from app.demo import DemoBrain, find_definitions
 from app.grounding import quote_is_on_page
-from app.llm import LLMClient, LLMError, parse_json
+from app.llm import LLMClient, LLMError, TruncatedError, complete_items, parse_json
 from app.models import Page
 from app.pdf import PdfError, read_pages
 from app.scoring import grade_choice, points
@@ -27,7 +27,7 @@ class FakeClient:
 
         self.sent = []
 
-    async def json(self, system, user):
+    async def json(self, system, user, timeout=None):
         self.sent.append(user)
         reply = self.replies.pop(0)
         if isinstance(reply, Exception):
@@ -145,6 +145,53 @@ def test_provider_errors_are_readable():
         parse_json("sorry, no")
 
 
+def ask(provider, respond):
+    client = LLMClient(Settings(provider, "m", "secret-key", "pass"), httpx.MockTransport(respond))
+    return asyncio.run(client.json("s", "u"))
+
+
+HALF = '{"questions": [{"kind": "sin'
+
+
+@pytest.mark.parametrize("provider, reply, text", [
+    ("openai", {"choices": [{"finish_reason": "length", "message": {"content": HALF}}]}, HALF),
+    ("openai", {"choices": [{"finish_reason": "length", "message": {"content": None}}]}, ""),
+    ("anthropic", {"stop_reason": "max_tokens", "content": [{"type": "text", "text": HALF}]}, HALF),
+    ("anthropic", {"stop_reason": "max_tokens", "content": [{"type": "thinking", "thinking": ""}]}, ""),
+    ("anthropic", {"stop_reason": "model_context_window_exceeded", "content": []}, ""),
+    ("gemini", {"candidates": [{"finishReason": "MAX_TOKENS", "content": {"parts": [{"text": HALF}]}}]}, HALF),
+    ("gemini", {"candidates": [{"finishReason": "MAX_TOKENS", "content": {"role": "model"}}]}, ""),
+])
+def test_a_cut_off_reply_is_recognised(provider, reply, text):
+    with pytest.raises(TruncatedError, match="length limit") as error:
+        ask(provider, lambda _: httpx.Response(200, json=reply))
+    assert error.value.text == text
+
+
+def test_broken_json_that_was_not_cut_off_stays_a_different_error():
+    reply = {"choices": [{"finish_reason": "stop", "message": {"content": HALF}}]}
+    with pytest.raises(LLMError, match="valid JSON") as error:
+        ask("openai", lambda _: httpx.Response(200, json=reply))
+    assert not isinstance(error.value, TruncatedError)
+
+
+def test_a_slow_service_is_not_called_unreachable():
+    def respond(request):
+        raise httpx.ReadTimeout("slow", request=request)
+
+    with pytest.raises(LLMError, match="too long"):
+        ask("openai", respond)
+
+
+@pytest.mark.parametrize("text, items", [
+    ('{"questions": [{"a": "]}"}, {"a": 2}, {"a": ', [{"a": "]}"}, {"a": 2}]),
+    ('```json\n{"questions":[{"a": 1},', [{"a": 1}]),
+    ('{"questions": [', []), ('{"questions"', []), ("", []), ('{"other": [1, 2', []),
+])
+def test_finished_entries_are_saved_from_half_a_json(text, items):
+    assert complete_items(text, "questions") == items
+
+
 def test_real_provider_needs_a_passcode():
     with pytest.raises(ValueError, match="HOST_PASSCODE"):
         Settings("openai", "m", "k", "")
@@ -174,6 +221,39 @@ def test_reviewer_rejects_and_the_gap_is_filled(pages):
 def test_a_failed_review_does_not_stop_the_game(pages):
     client = FakeClient({"questions": [raw()]}, LLMError("down"))
     assert len(asyncio.run(LLMBrain(client).write_questions(pages, 1, "pdf"))) == 1
+
+
+def cut_off(key, *items):
+    return TruncatedError(json.dumps({key: [*items, {"last": "x" * 50}]})[:-30])
+
+
+def test_questions_before_the_cut_are_used_and_the_rest_is_written_again(pages):
+    client = FakeClient(cut_off("questions", raw(prompt="1"), raw(prompt="2")), keep(0, 1),
+                        {"questions": [raw(prompt="3")]}, keep(0))
+    result = asyncio.run(LLMBrain(client).write_questions(pages, 3, "en"))
+    assert [q.prompt for q in result] == ["1", "2", "3"]
+
+
+def test_fewer_questions_are_asked_for_when_nothing_was_finished(pages):
+    client = FakeClient(TruncatedError(""), {"questions": [raw(prompt=str(i)) for i in range(14)]},
+                        keep(*range(14)), {"questions": []})
+    result = asyncio.run(LLMBrain(client).write_questions(pages, 20, "en"))
+    assert len(result) == 14
+    assert "Write 28 questions" in client.sent[0] and "Write 14 questions" in client.sent[1]
+
+
+def test_the_player_learns_that_every_reply_was_cut_off(pages):
+    client = FakeClient(*[TruncatedError("")] * 3)
+    with pytest.raises(LLMError, match="Try fewer questions"):
+        asyncio.run(LLMBrain(client).write_questions(pages, 20, "en"))
+
+
+def test_a_cut_off_review_keeps_only_the_approved_questions(pages):
+    drafts = {"questions": [raw(prompt="good"), raw(prompt="bad"), raw(prompt="not reviewed")]}
+    review = cut_off("reviews", {"index": 0, "keep": True}, {"index": 1, "keep": False})
+    client = FakeClient(drafts, review, {"questions": []}, {"questions": []})
+    result = asyncio.run(LLMBrain(client).write_questions(pages, 3, "en"))
+    assert [q.prompt for q in result] == ["good"]
 
 
 def test_option_notes_move_with_their_options(pages):
