@@ -1,6 +1,6 @@
 # Roadmap
 
-Last updated: 26 December 2026
+Last updated: 28 December 2026
 
 ## Done
 
@@ -23,6 +23,50 @@ Last updated: 26 December 2026
 - [x] Players return to a running game with the same name and score after closing the tab
 - [x] Up to four more attempts when the AI service is overloaded or has a short failure
 - [x] 79 automated tests, and two games played in Chrome
+
+## First: fixes from the code review
+
+From a review with load tests on 27 December 2026. One pull request per item, in this order.
+Each fix needs a test that fails without it. Items 1 to 4 must be done before the app goes online.
+
+1. [ ] **Keep one broken character from freezing a room.** A lone surrogate (`"\ud800"` in JSON)
+   in a name or a written answer makes every later update of that room fail, without a log line.
+   Reject such text in `add_player()` and `answer()` in `app/rooms.py`, and log failed sends in
+   `broadcast()`, except for closed connections.
+   *Done when* the sender gets an error message and the other players keep playing.
+2. [ ] **Refuse oversized requests early.** Every POST may be 200 MB, also the one that only sends
+   a name, and the passcode is checked after the whole upload. In `app/main.py`, allow a few KB for
+   joining, and check the passcode before the body is read, for example from a header that
+   `app/static/app.js` sends.
+   *Done when* a large join request gets a 413 and a wrong passcode a 403, both before the body is read.
+3. [ ] **Limit the total time for grading a written answer.** The AI gets up to five attempts of
+   180 seconds each while everybody waits. Put one limit of about 45 seconds around the call in
+   `_grade_one()` in `app/rooms.py`, then use the existing "Could not be graded. You can appeal."
+   *Done when* an AI that never answers delays the reveal by no more than the limit.
+4. [ ] **Do not delete a room during a game.** Rooms end three hours after they were created, and a
+   running question then freezes. Count from the last activity in `app/rooms.py`, and close the
+   connections of a removed room so that the page says it is gone. The browser keeps the seat for
+   three hours too (`SEAT_LIFETIME` in `app/static/app.js`), so change both together.
+   *Done when* an active old room keeps running and an unused one is still removed.
+5. [ ] **Send the pages to the AI in a form it can cache.** Up to three writing rounds each send
+   about 160,000 characters, chosen again every time. In `app/brain.py`, select the pages once and
+   put them before the text that changes. Anthropic may also need a cache marker in `app/llm.py`.
+   Do this before the real AI trial, and measure the saving there.
+   *Done when* all rounds of one room start with the same text.
+6. [ ] **Compress the page.** Its scripts and styles are 329 KB and would be 91 KB with gzip.
+   Add `GZipMiddleware` in `app/main.py`.
+   *Done when* `katex.min.js` arrives compressed and the game still works in a browser.
+7. [ ] **Start grading without waiting for slow connections.** `_grade()` in `app/rooms.py` first
+   waits until every player has received the "grading" screen.
+   *Done when* one blocked connection no longer delays the reveal for the others.
+8. [ ] **Keep games smooth during large uploads.** With 6,000 pages, other rooms waited up to
+   1.1 seconds. Run `select_pages()` and the demo mode's `find_definitions()` in a thread. Measure
+   again, and move PDF reading to its own process only if that is not enough.
+   *Done when* the same upload delays other rooms clearly less, with both numbers in the pull request.
+9. [ ] **Keep the answer times after an update.** The database is inside the container and is lost
+   with it. Document a permanent disk for `DATABASE_PATH` in the README. Do this together with
+   "Put it online" below.
+   *Done when* the times are still there after the container is replaced.
 
 ## Next: first public release
 
