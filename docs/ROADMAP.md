@@ -20,7 +20,8 @@ Last updated: 26 December 2026
 - [x] AI replies that hit the length limit: finished questions are kept, the missing ones are
   written again, and the player gets a clear message if nothing could be saved
 - [x] Players return to a running game with the same name and score after closing the tab
-- [x] 73 automated tests, and two games played in Chrome
+- [x] Up to four more attempts when the AI service is overloaded or has a short failure
+- [x] 77 automated tests, and two games played in Chrome
 
 ## Next: first public release
 
