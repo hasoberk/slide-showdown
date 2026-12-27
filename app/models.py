@@ -7,6 +7,11 @@ Text = Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max
 Option = Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=400)]
 
 
+def printable(text: str) -> str:
+    """Replaces lone surrogates, half characters that cannot be sent to a browser or an AI service."""
+    return text.encode("utf-8", "replace").decode()
+
+
 class Page(BaseModel):
     file: str
     number: int

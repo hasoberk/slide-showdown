@@ -2,7 +2,7 @@ from io import BytesIO
 
 from pypdf import PdfReader
 
-from .models import Page
+from .models import Page, printable
 
 MAX_PAGES = 200
 
@@ -20,7 +20,8 @@ def read_pages(filename: str, data: bytes, is_exam: bool) -> list[Page]:
             raise PdfError(f"{filename} is password protected.")
         if len(reader.pages) > MAX_PAGES:
             raise PdfError(f"{filename} has more than {MAX_PAGES} pages.")
-        texts = [page.extract_text() or "" for page in reader.pages]
+        # Broken fonts can leave half characters in the text.
+        texts = [printable(page.extract_text() or "") for page in reader.pages]
     except PdfError:
         raise
     except Exception as error:  # pypdf raises many different types on broken files

@@ -83,6 +83,37 @@ def test_nonsense_answers_are_refused(tmp_path, picked):
     asyncio.run(run())
 
 
+def test_broken_characters_are_refused(tmp_path):
+    async def run():
+        room, (ada, _) = await start(tmp_path, [make("open")])
+        with pytest.raises(GameError, match="cannot be shown"):
+            await room.answer(ada, 0, None, "last in \ud800")
+        assert not ada.answers
+        await room.answer(ada, 0, None, "last in 😀")  # a whole emoji is fine
+        assert ada.answers
+        room.state = "lobby"
+        with pytest.raises(GameError, match="cannot be shown"):
+            room.add_player("Cem\ud800")
+        room.add_player("Cem 😀")
+    asyncio.run(run())
+
+
+def test_a_message_that_cannot_be_sent_is_logged(tmp_path, caplog):
+    async def run():
+        room, (ada, bob) = await start(tmp_path, [make()])
+
+        async def fail(_):
+            raise error
+        next(iter(ada.sockets)).send_json = fail
+        error = RuntimeError("closed")
+        await room.broadcast()
+        assert not caplog.records
+        error = UnicodeEncodeError("utf-8", "\ud800", 0, 1, "surrogates not allowed")
+        await room.broadcast()
+        assert room.code in caplog.text and last(bob)["state"] == "question"
+    asyncio.run(run())
+
+
 def test_time_runs_out(tmp_path, monkeypatch):
     monkeypatch.setattr("app.rooms.NETWORK_GRACE", 0)
     monkeypatch.setattr("app.rooms.time_limit", lambda *_: 0.02)

@@ -5,6 +5,7 @@ from io import BytesIO
 import httpx
 import pytest
 from fastapi.testclient import TestClient
+from conftest import make
 from reportlab.pdfgen import canvas
 
 from app.brain import LLMBrain
@@ -160,6 +161,29 @@ def test_a_player_comes_back_to_a_running_game(client):
             b.send_json({"type": "answer", "index": 1, "picked": [0]})
             while not after["mine"]:
                 after = wait_for(b, "question")
+
+
+def test_a_broken_character_does_not_freeze_the_room(client):
+    host = create(client).json()
+    code = host["code"]
+    joined = client.post(f"/api/rooms/{code}/players", content=b'{"name": "Bob\\ud800"}',
+                         headers={"Content-Type": "application/json"})
+    assert joined.status_code == 400 and "cannot be shown" in joined.json()["detail"]
+    guest = client.post(f"/api/rooms/{code}/players", json={"name": "Bob"}).json()
+    client.app.state.rooms.get(code).questions[:] = [make("open")]
+    with client.websocket_connect(f"/ws/{code}") as a, client.websocket_connect(f"/ws/{code}") as b:
+        a.send_json({"token": host["token"]})
+        b.send_json({"token": guest["token"]})
+        wait_for(a, "lobby")
+        a.send_json({"type": "next", "index": -1})
+        wait_for(b, "question")
+        b.send_text('{"type": "answer", "index": 0, "text": "last \\ud800"}')
+        while (message := b.receive_json())["type"] != "error":
+            pass
+        assert "cannot be shown" in message["message"]
+        for socket in (a, b):
+            socket.send_json({"type": "answer", "index": 0, "text": "last in"})
+        assert wait_for(a, "reveal") and wait_for(b, "reveal")
 
 
 def test_nobody_can_take_the_place_of_an_offline_player(client):
