@@ -55,7 +55,7 @@ function tell(message, sticky = false) {
 // A seat is { code, token, name, saved }: the secret token that proves who a player is.
 // sessionStorage keeps two players in two tabs apart, but it is lost when the tab is closed.
 // localStorage survives that, so a player can come back to a running game.
-const SEAT_LIFETIME = 3 * 60 * 60 * 1000; // rooms live this long, see ROOM_LIFETIME in rooms.py
+const SEAT_LIFETIME = 3 * 60 * 60 * 1000; // a room lives this long after its last activity, see ROOM_LIFETIME in rooms.py
 const store = {
   tabToken(code) {
     try { return sessionStorage.getItem(`room-${code}`); } catch { return null; }
@@ -74,6 +74,10 @@ const store = {
   add({ code, token, name }) {
     this.useInTab({ code, token });
     this.write([...this.seats(), { code, token, name, saved: Date.now() }]);
+  },
+  // Called on every update, so that a seat lives as long as its room.
+  keep({ token }) {
+    this.write(this.seats().map((seat) => (seat.token === token ? { ...seat, saved: Date.now() } : seat)));
   },
   forget({ code, token }) {
     try { sessionStorage.removeItem(`room-${code}`); } catch { /* storage is blocked */ }
@@ -199,11 +203,13 @@ function connect(next) {
   socket = ws;
   ws.onopen = () => ws.send(JSON.stringify({ token: session.token }));
   ws.onmessage = ({ data }) => {
+    if (socket !== ws) return; // the player has left this room
     const message = JSON.parse(data);
     if (message.type === "error") return tell(message.message);
     if (retries) tell("");
     retries = 0;
     state = message;
+    store.keep(session);
     draw();
   };
   ws.onclose = ({ code }) => {

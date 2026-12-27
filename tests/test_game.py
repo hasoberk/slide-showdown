@@ -5,16 +5,20 @@ from conftest import make
 
 from app.demo import DemoBrain
 from app.models import Grade
-from app.rooms import GameError, Rooms
+from app.rooms import ROOM_GONE, ROOM_LIFETIME, GameError, Rooms
 from app.timing import TimingStore
 
 
 class Socket:
     def __init__(self):
         self.messages = []
+        self.closed = None
 
     async def send_json(self, data):
         self.messages.append(data)
+
+    async def close(self, code):
+        self.closed = code
 
 
 class Brain(DemoBrain):
@@ -207,6 +211,31 @@ def test_equal_points_go_to_the_faster_player(tmp_path):
         await settle()
         ada.answers[0].elapsed, bob.answers[0].elapsed = 9, 4
         assert ada.score == bob.score and room.ranking() == [bob, ada]
+    asyncio.run(run())
+
+
+def test_only_unused_rooms_are_removed(tmp_path, monkeypatch):
+    now = 1000.0
+    monkeypatch.setattr("app.rooms.time.monotonic", lambda: now)
+
+    async def run():
+        nonlocal now
+        rooms = Rooms(Brain([make(), make()]), TimingStore(str(tmp_path / "t.db")))
+        room = rooms.create("race")
+        ada = room.add_player("Ada", is_host=True)
+        ada.sockets.add(Socket())
+        await room.prepare([], 1, "")
+        now += ROOM_LIFETIME - 1
+        await room.next(ada, -1)
+        now += ROOM_LIFETIME - 1  # old, but somebody played in the meantime
+        assert rooms.get(room.code) is room
+        await room.answer(ada, 0, [0], None)
+        await settle()
+        assert room.state == "reveal"
+        now += ROOM_LIFETIME + 1
+        assert rooms.get(room.code) is None
+        await settle()
+        assert next(iter(ada.sockets)).closed == ROOM_GONE
     asyncio.run(run())
 
 
