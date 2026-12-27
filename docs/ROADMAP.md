@@ -43,7 +43,7 @@ Each fix needs a test that fails without it. Items 1 to 4 must be done before th
    180 seconds each while everybody waits. Put one limit of about 45 seconds around the call in
    `_grade_one()` in `app/rooms.py`, then use the existing "Could not be graded. You can appeal."
    *Done when* an AI that never answers delays the reveal by no more than the limit.
-4. [ ] **Do not delete a room during a game.** Rooms end three hours after they were created, and a
+4. [x] **Do not delete a room during a game.** Rooms end three hours after they were created, and a
    running question then freezes. Count from the last activity in `app/rooms.py`, and close the
    connections of a removed room so that the page says it is gone. The browser keeps the seat for
    three hours too (`SEAT_LIFETIME` in `app/static/app.js`), so change both together.
@@ -111,7 +111,7 @@ In this order. The release is ready when all of them are done.
 |---|---|
 | Rooms live in memory, not in a database | They last for hours, and uploaded material should not be stored |
 | The database only keeps anonymous answer times | Enough to correct the time limits, nothing personal |
-| The browser keeps each player's secret token for three hours, and the token is the only way back | A name or room code would let others take over an offline player. A different browser or a closed private window cannot return |
+| The browser keeps each player's secret token until three hours after the last activity, and the token is the only way back | A name or room code would let others take over an offline player. A different browser or a closed private window cannot return |
 | Creating a room needs a passcode with a real AI | Each room costs API credit |
 | The host does not see the questions first | The host plays too |
 | Written answers need the player's own words as evidence for each point | Blunts answers that try to talk the AI into full marks |

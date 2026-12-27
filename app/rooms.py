@@ -22,7 +22,8 @@ log = logging.getLogger(__name__)
 CODE_LETTERS = "ABCDEFGHJKMNPQRSTUVWXYZ23456789"  # without I, L, O, 0 and 1
 MAX_PLAYERS = 12
 MAX_ROOMS = 100
-ROOM_LIFETIME = 3 * 60 * 60
+ROOM_LIFETIME = 3 * 60 * 60  # after the last activity
+ROOM_GONE = 4004  # tells the page to forget the room
 # Answers sent in the last moment still have to travel to the server.
 NETWORK_GRACE = 1.0
 MAX_ANSWER_CHARS = 3000
@@ -36,6 +37,8 @@ class GameError(Exception):
 
 class Socket(Protocol):
     async def send_json(self, data: Any) -> None: ...
+
+    async def close(self, code: int) -> None: ...
 
 
 @dataclass
@@ -84,7 +87,7 @@ class Room:
         self.state: State = "preparing"
         self.error = ""
         self.warnings: list[str] = []
-        self.created_at = time.monotonic()
+        self.active_at = time.monotonic()
         self.players: dict[str, Player] = {}
         self.questions: list[Question] = []
         self.index = -1
@@ -359,6 +362,8 @@ class Room:
         }
 
     async def broadcast(self) -> None:
+        # Everything that happens in a room ends in a broadcast, so this is the last activity.
+        self.active_at = time.monotonic()
         targets = [(s, self.view(p)) for p in self.players.values() for s in list(p.sockets)]
         # A dead connection is cleaned up by its own handler, so errors are ignored here.
         await asyncio.gather(*(s.send_json(view) for s, view in targets), return_exceptions=True)
@@ -366,6 +371,16 @@ class Room:
     def close(self) -> None:
         for task in list(self.tasks):
             task.cancel()
+        for player in self.players.values():
+            for socket in list(player.sockets):
+                self.spawn(self._hang_up(socket))
+
+    @staticmethod
+    async def _hang_up(socket: Socket) -> None:
+        try:
+            await socket.close(ROOM_GONE)
+        except Exception:  # the connection is already gone
+            pass
 
 
 class Rooms:
@@ -390,6 +405,6 @@ class Rooms:
     def remove_old(self) -> None:
         now = time.monotonic()
         for code, room in list(self.rooms.items()):
-            if now - room.created_at > ROOM_LIFETIME:
+            if now - room.active_at > ROOM_LIFETIME:
                 room.close()
                 del self.rooms[code]

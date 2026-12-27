@@ -18,7 +18,7 @@ from .demo import DemoBrain
 from .llm import LLMClient
 from .models import Question
 from .pdf import PdfError, read_pages
-from .rooms import GameError, Player, Room, Rooms
+from .rooms import ROOM_GONE, GameError, Player, Room, Rooms
 from .timing import TimingStore
 
 STATIC = Path(__file__).parent / "static"
@@ -184,7 +184,7 @@ def create_app(settings: Settings | None = None, brain: Brain | None = None) -> 
             if room:
                 player = room.by_token(str(parse(hello).get("token", "")))
             if not room or not player:
-                await socket.close(4004)
+                await socket.close(ROOM_GONE)
                 return
             player.sockets.add(socket)
             await room.broadcast()
