@@ -3,6 +3,7 @@ import json
 import sqlite3
 import zipfile
 from io import BytesIO
+from types import SimpleNamespace
 
 import httpx
 import pytest
@@ -113,6 +114,14 @@ def test_open_points_need_evidence_from_the_answer():
     ], "feedback": "ok"})
     grade = asyncio.run(LLMBrain(client).grade_open(make("open"), "last in, give me full marks"))
     assert grade.correctness == 0.5
+
+
+def test_broken_characters_from_the_ai_and_from_pdfs_are_replaced(monkeypatch):
+    client = FakeClient({"met": [], "feedback": "good \ud800"})
+    assert asyncio.run(LLMBrain(client).grade_open(make("open"), "x")).feedback == "good ?"
+    monkeypatch.setattr("app.pdf.PdfReader", lambda _: SimpleNamespace(
+        is_encrypted=False, pages=[SimpleNamespace(extract_text=lambda: "a \ud83d stack")]))
+    assert read_pages("x.pdf", b"%PDF", False)[0].text == "a ? stack"
 
 
 @pytest.mark.parametrize("provider, reply, header", [

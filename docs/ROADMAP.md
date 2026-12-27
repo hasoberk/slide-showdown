@@ -29,7 +29,7 @@ Last updated: 28 December 2026
 From a review with load tests on 27 December 2026. One pull request per item, in this order.
 Each fix needs a test that fails without it. Items 1 to 4 must be done before the app goes online.
 
-1. [ ] **Keep one broken character from freezing a room.** A lone surrogate (`"\ud800"` in JSON)
+1. [x] **Keep one broken character from freezing a room.** A lone surrogate (`"\ud800"` in JSON)
    in a name or a written answer makes every later update of that room fail, without a log line.
    Reject such text in `add_player()` and `answer()` in `app/rooms.py`, and log failed sends in
    `broadcast()`, except for closed connections.

@@ -14,7 +14,7 @@ from typing import Any, Literal, Protocol
 from . import scoring
 from .brain import Brain
 from .llm import LLMError
-from .models import Grade, Page, Question
+from .models import Grade, Page, Question, printable
 from .timing import TimingStore, time_limit
 
 log = logging.getLogger(__name__)
@@ -127,6 +127,8 @@ class Room:
         name = " ".join(name.split())
         if not 1 <= len(name) <= 20:
             raise GameError("Use a name between 1 and 20 characters.")
+        if name != printable(name):
+            raise GameError("This name has a character that cannot be shown.")
         if not is_host:
             if self.mode == "solo":
                 raise GameError("This is a solo room.")
@@ -195,6 +197,9 @@ class Room:
             picked = sorted(set(picked)) if valid else []
             if question.kind == "single":
                 picked = picked[:1]
+        if text != printable(text):
+            # Stored, it would make every later message to the whole room fail.
+            raise GameError("Your answer has a character that cannot be shown.")
         if not picked and not text:
             raise GameError("Your answer is empty.")
         player.answers[index] = Answer(picked, text, elapsed)
@@ -360,8 +365,12 @@ class Room:
 
     async def broadcast(self) -> None:
         targets = [(s, self.view(p)) for p in self.players.values() for s in list(p.sockets)]
-        # A dead connection is cleaned up by its own handler, so errors are ignored here.
-        await asyncio.gather(*(s.send_json(view) for s, view in targets), return_exceptions=True)
+        results = await asyncio.gather(*(s.send_json(view) for s, view in targets), return_exceptions=True)
+        for error in results:
+            # A dead connection is cleaned up by its own handler. These two mean that the message
+            # itself is broken, and then nobody in the room gets any updates.
+            if isinstance(error, (TypeError, ValueError)):
+                log.error("Room %s could not be sent", self.code, exc_info=error)
 
     def close(self) -> None:
         for task in list(self.tasks):

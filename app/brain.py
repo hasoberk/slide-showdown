@@ -11,7 +11,7 @@ from pydantic import ValidationError
 
 from .grounding import is_grounded, words
 from .llm import LLMClient, LLMError, TruncatedError, complete_items
-from .models import Grade, Page, Question
+from .models import Grade, Page, Question, printable
 
 log = logging.getLogger(__name__)
 
@@ -272,7 +272,7 @@ class LLMBrain:
                     met.add(point)
         return Grade(
             correctness=len(met) / len(question.rubric),
-            feedback=str(data.get("feedback") or "")[:300],
+            feedback=printable(str(data.get("feedback") or ""))[:300],
             missing=[p for i, p in enumerate(question.rubric) if i not in met],
         )
 
