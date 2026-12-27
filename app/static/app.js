@@ -59,8 +59,8 @@ function show(name, ...children) {
   const changed = shown !== name;
   shown = name;
   screen.classList.toggle("fresh", changed); // stickers land once, not on every update
-  // The upload fields listen on the window until they are told to stop.
-  screen.querySelectorAll(".kodza-upload").forEach((root) => kodza("destroy", root));
+  // These listen on the whole page until they are told to stop.
+  screen.querySelectorAll(".kodza-upload, .kodza-number-stepper").forEach((root) => kodza("destroy", root));
   screen.replaceChildren(...present(children));
   renderMathInElement(screen, MATH);
   kodza("init", screen);
@@ -155,6 +155,18 @@ function field(id, text, input, hint) {
   return el("div", {}, el("label", { htmlFor: id }, text), input, hint && el("span", { className: "soft" }, hint));
 }
 
+// The compact stepper keeps its own label for screen readers, so the one above it is only for the eye.
+function numberField(id, text, range) {
+  return el("div", {}, el("label", { htmlFor: id, "aria-hidden": "true" }, text),
+    el("div", { className: "kodza-number-stepper kodza-number-stepper--compact" },
+      el("label", { className: "kodza-number-stepper__box" },
+        el("span", { className: "kodza-number-stepper__label" }, text),
+        el("input", { className: "kodza-number-stepper__input", type: "number", id, name: id, ...range, step: 1, required: true, inputMode: "numeric" })),
+      el("p", { className: "kodza-number-stepper__note" },
+        el("span", { className: "kodza-number-stepper__hint" }, `From ${range.min} to ${range.max}`),
+        el("span", { className: "kodza-number-stepper__error", "aria-live": "polite" }))));
+}
+
 // The same check as the server: the first bytes, because a name can lie. A folder cannot be read.
 const isPdf = (file) => file.slice(0, 4).text().then((start) => start === "%PDF", () => false);
 
@@ -228,7 +240,7 @@ function createForm() {
       field("name", "Your name", el("input", { required: true, maxLength: 20, autocomplete: "nickname" })),
       field("mode", "Play", el("select", {}, option("race", "With friends"), option("solo", "Alone")))),
     el("div", { className: "pair" },
-      field("count", "Questions", el("input", { type: "number", min: 3, max: 20, value: 8, required: true })),
+      numberField("count", "Questions", { min: 3, max: 20, value: 8 }),
       field("language", "Question language", el("select", { disabled: config.demo }, option("pdf", "Same as the PDFs"), option("en", "English")), config.demo && "Demo mode cannot translate")),
     config.needs_passcode && field("passcode", "Host passcode", el("input", { type: "password", required: true, autocomplete: "off" })),
     button);
@@ -510,7 +522,9 @@ function finished() {
     state.mode === "race" && el("p", { className: "soft", style: "margin-top:12px" }, "On equal points, more right answers win, then less time."),
     state.missed > 0
       ? [el("h2", {}, "Learn what you missed"),
-         el("p", {}, `Your ${state.missed} missed ${state.missed === 1 ? "question" : "questions"} as study cards. The file opens in your browser, on a computer or a phone.`),
+         el("p", {}, "Answer again in your head, then turn the card over."),
+         missedDeck(),
+         el("p", {}, `Keep your ${state.missed} missed ${state.missed === 1 ? "question" : "questions"} as a file. It opens in your browser, on a computer or a phone.`),
          el("div", { className: "row" },
            el("button", { className: "main", onclick: downloadCards }, "Download study cards"),
            el("button", { onclick: downloadAnki }, "Download for Anki")),
@@ -518,9 +532,43 @@ function finished() {
       : el("p", {}, "You missed nothing."));
 }
 
+const requestMissed = (type) => request(`/api/rooms/${state.code}/missed.${type}`, { headers: { "X-Player-Token": session.token } });
+
+// Made once and kept, so that a turned card stays turned when another player leaves.
+let deck = null;
+function missedDeck() {
+  if (deck) return deck;
+  deck = el("div", { className: "deck", role: "group", "aria-label": "Your missed questions" });
+  requestMissed("json").then((response) => response.json()).then((questions) => {
+    deck.append(...questions.map((q, index) => flipCard(q, `${index + 1} of ${questions.length}`)));
+    renderMathInElement(deck, MATH);
+    kodza("init", deck);
+  }).catch((error) => { deck = null; tell(error.message); });
+  return deck;
+}
+
+function flipCard(q, position) {
+  const face = (side, turn, ...body) => el("div", { className: `kodza-flip-card__face kodza-flip-card__face--${side}` },
+    el("div", { className: "kodza-flip-card__body" }, el("p", { className: "kodza-flip-card__meta" }, position), body),
+    el("div", { className: "kodza-flip-card__foot" },
+      el("button", { className: "kodza-flip-card__toggle", type: "button" },
+        el("span", { className: "kodza-flip-card__label" }, turn),
+        el("span", { className: "kodza-flip-card__icon", "aria-hidden": "true" }, svg("svg", { viewBox: "0 0 16 16" },
+          svg("path", { d: "M13 8a5 5 0 1 1-1.6-3.7M13 2.5v3h-3", fill: "none", stroke: "currentColor", "stroke-width": 1.5, "stroke-linecap": "round", "stroke-linejoin": "round" }))))));
+  const title = (text) => el("h3", { className: "kodza-flip-card__title" }, text);
+  const text = (...content) => el("p", { className: "kodza-flip-card__text" }, content);
+  const options = (indexes) => indexes.length > 0 && el("ul", { className: "kodza-flip-card__rows" }, indexes.map((index) =>
+    el("li", {}, el("span", { className: "kodza-flip-card__key" }, String.fromCharCode(65 + index)), el("span", {}, q.options[index]))));
+  return el("div", { className: "kodza-flip-card", "data-kodza-flip-card": "" },
+    el("div", { className: "kodza-flip-card__inner" },
+      face("front", "Show the answer", title(q.prompt), options(q.options.map((_, index) => index))),
+      face("back", "Back to the question", options(q.correct), title(q.model_answer),
+        q.explanation && text(q.explanation), text(origin(q)))));
+}
+
 async function download(type, toBlob) {
   try {
-    const response = await request(`/api/rooms/${state.code}/missed.${type}`, { headers: { "X-Player-Token": session.token } });
+    const response = await requestMissed(type);
     const [blob, extension] = await toBlob(response);
     const url = URL.createObjectURL(blob);
     el("a", { href: url, download: `slide-showdown-${state.code}.${extension}` }).click();
@@ -566,8 +614,12 @@ function cardPage(questions) {
   return `<!DOCTYPE html>\n${page.outerHTML}`;
 }
 
-function card(q) {
+function origin(q) {
   const source = q.source_file && `${q.source_file}, page ${q.source_page}`;
+  return q.basis === "document" ? source : `The AI wrote this answer, it is not in the PDFs.${source ? ` Topic from ${source}.` : ""}`;
+}
+
+function card(q) {
   return el("article", {},
     el("p", { className: "prompt" }, q.prompt),
     q.options.length > 0 && el("ul", {}, q.options.map((option) => el("li", {}, option))),
@@ -576,9 +628,7 @@ function card(q) {
       q.correct.length > 0 && el("ul", {}, q.correct.map((index) => el("li", {}, el("strong", {}, q.options[index])))),
       el("p", {}, q.model_answer),
       q.explanation && el("p", {}, q.explanation),
-      q.basis === "document"
-        ? el("p", { className: "soft" }, source)
-        : el("p", { className: "soft" }, `The AI wrote this answer, it is not in the PDFs.${source ? ` Topic from ${source}.` : ""}`)));
+      el("p", { className: "soft" }, origin(q))));
 }
 
 // --- start --------------------------------------------------------------------
