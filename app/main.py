@@ -4,6 +4,7 @@ import secrets
 from contextlib import asynccontextmanager
 from pathlib import Path
 from typing import Annotated, Literal
+from urllib.parse import unquote
 
 from fastapi import FastAPI, File, Form, Header, HTTPException, Request, UploadFile, WebSocket
 from fastapi.responses import FileResponse, JSONResponse, Response
@@ -24,6 +25,7 @@ from .timing import TimingStore
 STATIC = Path(__file__).parent / "static"
 MAX_FILES = 30
 MAX_UPLOAD = 200 * 1024 * 1024
+MAX_JOIN = 4 * 1024  # a request to join holds only a name
 MAX_MESSAGE = 20_000
 # What a study card shows. The page builds the cards from this.
 CARD_FIELDS = {"prompt", "options", "correct", "model_answer", "explanation", "basis", "source_file", "source_page"}
@@ -72,12 +74,24 @@ def create_app(settings: Settings | None = None, brain: Brain | None = None) -> 
     @app.middleware("http")
     async def guard(request: Request, call_next):
         if request.method == "POST":
-            # Checked before the body is read, otherwise a huge upload fills the disk first.
+            # Checked before the body is read, otherwise a huge upload fills the disk or the memory
+            # first. Everything that is not a join counts as creating a room, so an odd path cannot
+            # slip past the passcode.
+            joining = request.scope["path"].startswith("/api/rooms/")
             length = request.headers.get("content-length", "")
             if not length.isdigit():
                 return JSONResponse({"detail": "Content-Length is required."}, 411)
+            if joining and int(length) > MAX_JOIN:
+                return JSONResponse({"detail": "This request is too large."}, 413)
             if int(length) > MAX_UPLOAD:
                 return JSONResponse({"detail": f"The files are larger than {MAX_UPLOAD // 1024**2} MB together."}, 413)
+            # Percent-encoded by the page, because headers cannot hold every letter.
+            passcode = unquote(request.headers.get("x-host-passcode", ""))
+            if not joining and settings.host_passcode and not secrets.compare_digest(
+                passcode.encode(), settings.host_passcode.encode()
+            ):
+                await asyncio.sleep(1)  # slows down guessing
+                return JSONResponse({"detail": "The host passcode is wrong."}, 403)
         response = await call_next(request)
         response.headers.update(SECURITY_HEADERS | CACHE_HEADERS)
         return response
@@ -106,15 +120,9 @@ def create_app(settings: Settings | None = None, brain: Brain | None = None) -> 
         mode: Annotated[Literal["race", "solo"], Form()] = "race",
         count: Annotated[int, Form(ge=3, le=20)] = 8,
         language: Annotated[Literal["pdf", "en"], Form()] = "pdf",
-        passcode: Annotated[str, Form(max_length=200)] = "",
         exams: Annotated[list[UploadFile] | None, File()] = None,
         notes: Annotated[list[UploadFile] | None, File()] = None,
     ):
-        if settings.host_passcode and not secrets.compare_digest(
-            passcode.encode(), settings.host_passcode.encode()
-        ):
-            await asyncio.sleep(1)  # slows down guessing
-            raise HTTPException(403, "The host passcode is wrong.")
         files = [(f, True) for f in exams or []] + [(f, False) for f in notes or []]
         if not files:
             raise HTTPException(400, "Add at least one PDF.")
