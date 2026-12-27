@@ -39,7 +39,7 @@ Each fix needs a test that fails without it. Items 1 to 4 must be done before th
    joining, and check the passcode before the body is read, for example from a header that
    `app/static/app.js` sends.
    *Done when* a large join request gets a 413 and a wrong passcode a 403, both before the body is read.
-3. [ ] **Limit the total time for grading a written answer.** The AI gets up to five attempts of
+3. [x] **Limit the total time for grading a written answer.** The AI gets up to five attempts of
    180 seconds each while everybody waits. Put one limit of about 45 seconds around the call in
    `_grade_one()` in `app/rooms.py`, then use the existing "Could not be graded. You can appeal."
    *Done when* an AI that never answers delays the reveal by no more than the limit.

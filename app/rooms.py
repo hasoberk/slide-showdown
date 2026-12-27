@@ -26,6 +26,8 @@ ROOM_LIFETIME = 3 * 60 * 60
 # Answers sent in the last moment still have to travel to the server.
 NETWORK_GRACE = 1.0
 MAX_ANSWER_CHARS = 3000
+# For all attempts together. Everybody waits for the slowest grade, and an appeal can replace it.
+GRADING_LIMIT = 45
 
 State = Literal["preparing", "failed", "lobby", "question", "grading", "reveal", "finished"]
 
@@ -238,7 +240,8 @@ class Room:
         if question.kind != "open":
             return Grade(correctness=scoring.grade_choice(question, answer.picked))
         try:
-            return await self.brain.grade_open(question, answer.text)
+            async with asyncio.timeout(GRADING_LIMIT):
+                return await self.brain.grade_open(question, answer.text)
         except Exception:
             log.exception("Grading failed")
             return Grade(correctness=None, feedback="Could not be graded. You can appeal.")
