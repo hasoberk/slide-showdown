@@ -74,6 +74,8 @@ form { display: grid; gap: 20px; }
 
 .kodza-upload { --kz-upload-line: var(--ink); --kz-upload-soft: light-dark(#fff3a3, #3a3f55); }
 .kodza-upload__remove:not(#_) { width: 44px; min-height: 44px; box-shadow: none; }
+.refused { margin: 8px 0 0; color: var(--red-text); font-weight: 700; overflow-wrap: anywhere; }
+.refused:empty { display: none; }
 
 /* The options of a question: Kodza choice cards with a letter in a colored cell. Kodza protects its
    rules with :not(#_), so the few that differ here need it too. */

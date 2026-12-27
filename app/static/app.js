@@ -155,18 +155,53 @@ function field(id, text, input, hint) {
   return el("div", {}, el("label", { htmlFor: id }, text), input, hint && el("span", { className: "soft" }, hint));
 }
 
+// The same check as the server: the first bytes, because a name can lie. A folder cannot be read.
+const isPdf = (file) => file.slice(0, 4).text().then((start) => start === "%PDF", () => false);
+
 function pdfField(id, text, title, hint) {
   const input = el("input", { className: "kodza-upload__input", type: "file", accept: "application/pdf,.pdf", multiple: true, id, name: id });
-  return el("div", {}, el("label", { htmlFor: id }, text),
-    el("div", { className: "kodza-upload", "data-max-mb": 200, "data-text-over": "Drop them here" },
-      el("label", { className: "kodza-upload__zone" }, input,
-        svg("svg", { class: "kodza-upload__border", "aria-hidden": "true" }, svg("rect", { rx: 10, ry: 10 })),
-        el("span", { className: "kodza-upload__icon", "aria-hidden": "true" }, svg("svg", { viewBox: "0 0 24 24" },
-          svg("path", { class: "kodza-upload__arrow", d: "M12 15V4M7.5 8.5 12 4l4.5 4.5" }),
-          svg("path", { d: "M4 14v3.5A2.5 2.5 0 0 0 6.5 20h11a2.5 2.5 0 0 0 2.5-2.5V14" }))),
-        el("span", { className: "kodza-upload__title" }, el("span", { className: "kodza-upload__words" }, el("span", {}, title, el("u", {}, "browse")))),
-        el("span", { className: "kodza-upload__hint" }, hint)),
-      el("ul", { className: "kodza-upload__list", "aria-live": "polite" })));
+  const refused = el("p", { className: "refused", role: "alert" });
+  const zone = el("label", { className: "kodza-upload__zone" }, input,
+    svg("svg", { class: "kodza-upload__border", "aria-hidden": "true" }, svg("rect", { rx: 10, ry: 10 })),
+    el("span", { className: "kodza-upload__icon", "aria-hidden": "true" }, svg("svg", { viewBox: "0 0 24 24" },
+      svg("path", { class: "kodza-upload__arrow", d: "M12 15V4M7.5 8.5 12 4l4.5 4.5" }),
+      svg("path", { d: "M4 14v3.5A2.5 2.5 0 0 0 6.5 20h11a2.5 2.5 0 0 0 2.5-2.5V14" }))),
+    el("span", { className: "kodza-upload__title" }, el("span", { className: "kodza-upload__words" }, el("span", {}, title, el("u", {}, "browse")))),
+    el("span", { className: "kodza-upload__hint" }, hint));
+  const root = el("div", { className: "kodza-upload", "data-max-mb": 200, "data-text-over": "Drop them here" },
+    zone, el("ul", { className: "kodza-upload__list", "aria-live": "polite" }));
+
+  // Kodza lists every file it gets, so only real PDFs are handed to it.
+  let kept = [];
+  const remember = () => { kept = [...input.files]; };
+  root.addEventListener("kodza:files", remember);
+  root.addEventListener("click", remember); // a click on a remove button
+  const add = async (files) => {
+    const checks = await Promise.all(files.map(isPdf));
+    const bad = files.filter((_, i) => !checks[i]).map((file) => file.name);
+    refused.textContent = bad.length ? `Not added, not a PDF: ${bad.join(", ")}` : "";
+    const good = files.filter((_, i) => checks[i]);
+    if (good.length) root.kodzaAdd?.(good); // gone if the form was left in the meantime
+  };
+  input.addEventListener("change", (event) => {
+    event.stopImmediatePropagation();
+    const picked = [...input.files];
+    // The browser replaced the earlier files with the new ones. Put the earlier ones back.
+    const earlier = new DataTransfer();
+    kept.forEach((file) => earlier.items.add(file));
+    input.files = earlier.files;
+    add(picked);
+  });
+  zone.addEventListener("drop", (event) => {
+    if (!event.dataTransfer) return; // the empty drop below
+    event.preventDefault();
+    event.stopImmediatePropagation();
+    const files = [...event.dataTransfer.files];
+    // A drop without files lets Kodza take its drop colors off.
+    zone.dispatchEvent(new DragEvent("drop", { bubbles: true, cancelable: true }));
+    add(files);
+  }, true);
+  return el("div", {}, el("label", { htmlFor: id }, text), root, refused);
 }
 
 function createForm() {
