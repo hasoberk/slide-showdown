@@ -22,6 +22,13 @@
   --line: 3px solid var(--black);
   --shadow: 5px 5px 0 var(--black);
   --side: 20px;
+  /* The colors and shapes of the components in vendor/kodza. */
+  --kz-color-ink: var(--ink);
+  --kz-color-paper: var(--paper);
+  --kz-font-label: Rubik, system-ui, sans-serif;
+  --kz-text-muted: 82%;
+  --kz-radius-scale: .625;
+  --kz-field-width: 100%;
 }
 * { box-sizing: border-box; min-width: 0; }
 body { margin: 0; min-height: 100dvh; background: var(--desk); color: var(--ink); font: 17px/1.45 Rubik, system-ui, sans-serif; }
@@ -53,11 +60,9 @@ button.main { background: var(--yellow); font-weight: 900; }
 button.wide { width: 100%; min-height: 60px; margin-top: 24px; box-shadow: var(--shadow); font-size: 20px; }
 button:active:not(:disabled) { transform: translate(3px, 3px); box-shadow: none; }
 button:disabled { opacity: .6; cursor: default; }
-::file-selector-button { font: inherit; font-weight: 700; color: var(--black); background: var(--yellow); border: 2px solid var(--black); border-radius: 6px; padding: 4px 10px; margin-right: 10px; cursor: pointer; }
-:focus-visible:not(main), .choice:has(:focus-visible) { outline: 4px solid var(--ink); outline-offset: 3px; }
+:focus-visible:not(main) { outline: 4px solid var(--ink); outline-offset: 3px; }
 label, legend { display: block; font-weight: 700; margin-bottom: 6px; padding: 0; }
 input:not([type=radio], [type=checkbox]), select, textarea { width: 100%; min-height: 50px; padding: 10px 12px; border: var(--line); border-radius: 8px; background: var(--paper); }
-input[type=file] { padding: 7px; }
 textarea { display: block; min-height: 160px; resize: vertical; }
 form { display: grid; gap: 20px; }
 .pair { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 220px), 1fr)); gap: 20px; }
@@ -67,31 +72,34 @@ form { display: grid; gap: 20px; }
 .tabs button { padding-inline: 8px; }
 .tabs button[aria-pressed=true] { background: var(--yellow); transform: translate(3px, 3px); box-shadow: none; }
 
-/* A letter in a colored cell, the text, and the radio button or checkbox itself. */
+.kodza-upload { --kz-upload-line: var(--ink); --kz-upload-soft: light-dark(#fff3a3, #3a3f55); }
+.kodza-upload__remove:not(#_) { width: 44px; min-height: 44px; box-shadow: none; }
+
+/* The options of a question: Kodza choice cards with a letter in a colored cell. Kodza protects its
+   rules with :not(#_), so the few that differ here need it too. */
+main .kodza-choice-cards { --kz-choice-cards-ink: var(--black); --kz-choice-cards-on-ink: #fff; --kz-choice-cards-border-hover: var(--ink); --kz-choice-cards-width: 100%; --kz-choice-cards-min: 300px; --kz-choice-cards-gap: 15px; }
+main .kodza-choice-cards__card:not(#_) { --tone: var(--pink); flex-direction: row; align-items: center; min-height: 64px; padding: 0 56px 0 0; border: var(--line); border-radius: 10px; box-shadow: var(--shadow); overflow-wrap: anywhere; }
+main .kodza-choice-cards__card:nth-child(4n+2):not(#_) { --tone: var(--yellow); }
+main .kodza-choice-cards__card:nth-child(4n+3):not(#_) { --tone: var(--mint); }
+main .kodza-choice-cards__card:nth-child(4n):not(#_) { --tone: var(--orange); }
+main .kodza-choice-cards__card:has(:checked):not(#_) { background: var(--tone); color: var(--black); }
+main .kodza-choice-cards__card:has(:disabled):not(#_) { opacity: 1; cursor: default; }
+main .kodza-choice-cards__card::after { border-width: 4px; border-radius: 6px; }
+main .kodza-choice-cards__title { flex: 1; padding: 12px 14px; font-size: 18px; font-weight: 500; }
+main .kodza-choice-cards__mark { top: calc(50% - 13px); right: 16px; width: 26px; height: 26px; }
+main .kodza-choice-cards__svg:not(#_) { width: 26px; height: 26px; }
+
+/* The same options in the answer. */
 .choices { display: grid; gap: 15px; }
-@media (min-width: 700px) { .choices.pick { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
-.choice { --tone: var(--pink); display: flex; align-items: center; min-height: 64px; margin: 0; border: var(--line); border-radius: 10px; background: var(--paper); box-shadow: var(--shadow); font-weight: 500; overflow-wrap: anywhere; }
-.choice:nth-child(4n+2) { --tone: var(--yellow); }
-.choice:nth-child(4n+3) { --tone: var(--mint); }
-.choice:nth-child(4n) { --tone: var(--orange); }
-.pick .choice { cursor: pointer; font-size: 18px; }
-.choice .letter { flex: none; align-self: stretch; display: grid; place-items: center; width: 52px; border-right: var(--line); border-radius: 6px 0 0 6px; background: var(--tone); color: var(--black); font-weight: 900; font-size: 22px; }
+.choice { --tone: var(--grey); display: flex; align-items: center; min-height: 64px; border: var(--line); border-radius: 10px; background: var(--paper); font-weight: 500; overflow-wrap: anywhere; }
+.choice.right { --tone: var(--mint); }
+.choice.wrong { --tone: var(--red); }
+.letter { flex: none; align-self: stretch; display: grid; place-items: center; width: 52px; border-right: var(--line); border-radius: 6px 0 0 6px; background: var(--tone); color: var(--black); font-weight: 900; font-size: 22px; }
 .choice .text { flex: 1; padding: 12px 14px; }
 .choice .note { display: block; margin-top: 4px; font-size: 15px; font-weight: 400; color: var(--soft); }
 .choice .tag { flex: none; max-width: 34%; padding-right: 14px; font-size: 15px; text-align: right; overflow-wrap: normal; }
-.choice input { appearance: none; flex: none; display: grid; place-items: center; width: 28px; height: 28px; margin: 0 14px 0 0; border: var(--line); border-radius: 6px; background: #fff; cursor: inherit; }
-.choice input[type=radio] { border-radius: 50%; }
-.choice input:focus-visible { outline: 0; }
-.choice input:checked::after { content: ""; width: 18px; height: 18px; background: var(--black); clip-path: polygon(12% 48%, 0 62%, 38% 98%, 100% 22%, 86% 8%, 37% 70%); }
-.choice:has(:checked) { background: var(--tone); color: var(--black); box-shadow: none; transform: translate(5px, 5px); }
-.choice:has(:disabled) { cursor: default; }
-.reveal .choice { --tone: var(--grey); box-shadow: none; }
-.reveal .choice.right { --tone: var(--mint); }
-.reveal .choice.wrong { --tone: var(--red); }
 .choice.right .tag { color: var(--green-text); }
 .choice.wrong .tag { color: var(--red-text); }
-/* The browser draws its own controls when the user forces a set of colors. */
-@media (forced-colors: active) { .choice input { appearance: auto; } .choice input::after { display: none; } }
 
 .warning { margin: 16px 0; padding: 12px 14px; border: var(--line); border-radius: 10px; background: var(--yellow); color: var(--black); font-size: 16px; }
 .verdict { display: flex; align-items: center; gap: 14px; }
@@ -133,7 +141,10 @@ form { display: grid; gap: 20px; }
 .answer p { margin: 6px 0; white-space: pre-line; overflow-wrap: anywhere; }
 .answer .note { color: var(--soft); }
 blockquote { margin: 14px 0; font-size: 16px; }
-blockquote q { background: var(--yellow); color: var(--black); box-decoration-break: clone; -webkit-box-decoration-break: clone; padding: 2px 5px; }
+/* A yellow marker runs over the quote once, word by word. An update by another player does not repeat it. */
+.kodza-annotate-text { --kz-annotate-marker: light-dark(var(--yellow), #6b6220); --kz-annotate-duration: .1s; --kz-annotate-gap: 0s; line-height: 1.55; }
+main:not(.fresh) .kodza-annotate-text { --kz-annotate-duration: 0s; }
+.kodza-annotate { max-width: 100%; }
 blockquote .soft { margin-top: 6px; }
 /* The next button stays in reach while the host scrolls. Messages and focused elements stay above it. */
 .dock { position: sticky; bottom: 0; z-index: 1; margin: 28px calc(-1 * var(--side) - 5px) -32px calc(-1 * var(--side)); padding: 12px calc(var(--side) + 5px) 17px var(--side); border-top: var(--line); background: var(--desk); }

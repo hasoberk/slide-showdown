@@ -120,5 +120,5 @@ In this order. The release is ready when all of them are done.
 | Written answers need the player's own words as evidence for each point | Blunts answers that try to talk the AI into full marks |
 | Anthropic replies stay at 16,000 tokens | A longer reply without streaming can lose its connection. If cut-off replies are common in the real trial, add streaming and raise the limit |
 | Study cards are an HTML file without scripts, not a PDF or a picture | It opens with a double click, hides the answers, and shows formulas and every alphabet without extra fonts or libraries |
-| The interface uses its own drawings and styles, no component library | It stays small and has one look, and this public repository does not redistribute parts under someone else's license |
+| Three Kodza components (file upload, choice cards, annotated text) are copied into `app/static/vendor/kodza` unchanged, and `style.css` gives them the comic look | They are plain HTML, CSS and JavaScript. Their license allows use inside an app but not passing the parts on by themselves. It does not mention public repositories, so ask Kodza if that must be certain |
 | Plain JavaScript, no framework | Few screens, no build step, easy to read |
