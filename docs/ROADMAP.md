@@ -22,6 +22,8 @@ Last updated: 28 December 2026
   written again, and the player gets a clear message if nothing could be saved
 - [x] Players return to a running game with the same name and score after closing the tab
 - [x] Up to four more attempts when the AI service is overloaded or has a short failure
+- [x] A comic look for every screen, with a mascot, a dark theme, and the slide explanation right
+  below the result, so that a phone shows it first
 - [x] 79 automated tests, and two games played in Chrome
 
 ## First: fixes from the code review
@@ -102,6 +104,7 @@ In this order. The release is ready when all of them are done.
   for the questions alone, and Anthropic replies are limited to 16,000 including thinking
 - The Docker image and public hosting
 - Safari on iPhone
+- The comic look on real phones: only tested in Chromium with emulated phones
 - Opening the downloaded study cards on a real phone: only tested in Chromium
 - Returning after closing the tab on a real phone: only tested in Chromium with emulated phones
 
@@ -117,4 +120,5 @@ In this order. The release is ready when all of them are done.
 | Written answers need the player's own words as evidence for each point | Blunts answers that try to talk the AI into full marks |
 | Anthropic replies stay at 16,000 tokens | A longer reply without streaming can lose its connection. If cut-off replies are common in the real trial, add streaming and raise the limit |
 | Study cards are an HTML file without scripts, not a PDF or a picture | It opens with a double click, hides the answers, and shows formulas and every alphabet without extra fonts or libraries |
+| The interface uses its own drawings and styles, no component library | It stays small and has one look, and this public repository does not redistribute parts under someone else's license |
 | Plain JavaScript, no framework | Few screens, no build step, easy to read |

@@ -28,6 +28,24 @@ function el(tag, props = {}, ...children) {
   return node;
 }
 
+// The mascot is a slide with a face. It only decorates, so screen readers skip it.
+const MOUTHS = { happy: "M38 50Q50 64 62 50", win: "M36 48Q50 70 64 48Z", oops: "M40 57Q50 47 60 57", think: "M42 54H58" };
+const ARMS = { happy: "M12 46 4 34M88 46 96 34", win: "M12 40 4 20M88 40 96 20", oops: "M12 50 4 62M88 50 96 62", think: "M12 50 4 60M88 50 96 60" };
+function mascot(mood, className = "") {
+  const shape = (tag, attributes, ...children) => {
+    const node = document.createElementNS("http://www.w3.org/2000/svg", tag);
+    for (const [key, value] of Object.entries(attributes)) node.setAttribute(key, value);
+    node.append(...children);
+    return node;
+  };
+  const dot = (cx, cy, name = "") => shape("circle", { cx, cy, r: 5, class: name });
+  return shape("svg", { viewBox: "0 0 100 100", class: `mascot ${className}`, "aria-hidden": "true" },
+    shape("path", { d: `${ARMS[mood]}M38 78V94M62 78V94` }),
+    shape("rect", { x: 12, y: 16, width: 76, height: 62, rx: 12 }),
+    dot(37, 41, "open"), dot(63, 41, "open"), dot(27, 51, "cheek"), dot(73, 51, "cheek"),
+    shape("path", { d: MOUTHS[mood], class: mood === "win" ? "open" : "" }));
+}
+
 const MATH = {
   delimiters: [{ left: "$$", right: "$$", display: true }, { left: "$", right: "$", display: false }],
   throwOnError: false,
@@ -36,6 +54,7 @@ const MATH = {
 function show(name, ...children) {
   const changed = shown !== name;
   shown = name;
+  screen.classList.toggle("fresh", changed); // stickers land once, not on every update
   screen.replaceChildren(...present(children));
   renderMathInElement(screen, MATH);
   if (changed) {
@@ -116,7 +135,7 @@ function home(tab = "create", code = "") {
     seats.length > 0 && el("section", { className: "seats" },
       el("h2", {}, "You are already in a game"),
       seats.map((seat) => el("button", { type: "button", className: "main", onclick: () => comeBack(seat) }, `Go back to room ${seat.code} as ${seat.name}`))),
-    el("h1", {}, "Your past exams, played against your friends"),
+    el("div", { className: "hero" }, el("h1", {}, "Your past exams, played against your friends"), mascot("happy")),
     el("p", {}, "Upload past exams and slides. Everybody gets the same new questions at the same time."),
     config.demo && el("p", { className: "warning" }, el("strong", {}, "Demo mode, no AI. "), "Questions only ask about definitions in your PDFs. For real exam questions, set an AI key as the README explains."),
     el("div", { className: "tabs" }, tabButton("create", "Create a room"), tabButton("join", "Join a room")),
@@ -132,7 +151,7 @@ function field(id, text, input, hint) {
 function createForm() {
   const button = el("button", { className: "main" }, "Create room");
   const option = (value, text) => el("option", { value }, text);
-  return el("form", { onsubmit: (event) => submit(event, button, async (form) => {
+  return el("form", { className: "box", onsubmit: (event) => submit(event, button, async (form) => {
       const data = new FormData(form);
       // Browsers send an empty file for an empty file input.
       for (const key of ["exams", "notes"]) {
@@ -161,7 +180,7 @@ function createForm() {
 
 function joinForm(code) {
   const button = el("button", { className: "main" }, "Join");
-  return el("form", { onsubmit: (event) => submit(event, button, (form) =>
+  return el("form", { className: "box", onsubmit: (event) => submit(event, button, (form) =>
       request(`/api/rooms/${encodeURIComponent(form.code.value.trim())}/players`, {
         method: "POST",
         headers: { "Content-Type": "application/json" },
@@ -247,9 +266,9 @@ const next = (text) =>
 function players(detail) {
   return el("ol", { className: "players" }, state.players.map((player, place) =>
     el("li", { className: `${player.id === state.you.id ? "you" : ""} ${player.online ? "" : "off"}` },
-      el("span", {}, `${place + 1}`),
-      el("span", {}, player.name, player.online ? "" : " (offline)"),
-      el("span", {}, detail(player)))));
+      el("span", { className: "place" }, `${place + 1}`),
+      el("span", { className: "name" }, player.name, player.id === state.you.id && " (you)", player.online ? "" : " (offline)"),
+      el("span", { className: "detail" }, detail(player)))));
 }
 
 function lobby() {
@@ -257,11 +276,12 @@ function lobby() {
   const link = `${location.origin}/#${state.code}`;
   const warnings = state.warnings.length > 0 && el("div", { className: "warning" }, el("strong", {}, "Some files were left out"), state.warnings.map((text) => el("div", {}, text)));
   const status = ready ? `${state.total} questions are ready.` : "Reading your PDFs and writing questions…";
-  if (state.mode === "solo") return show("lobby", el("h1", {}, ready ? "Ready when you are" : "Preparing"), el("p", {}, status), warnings, ready && next("Start"));
+  if (state.mode === "solo") return show("lobby",
+    el("div", { className: "center" }, mascot(ready ? "happy" : "think"), el("h1", { className: "sticker" }, ready ? "Ready when you are" : "Preparing"), el("p", {}, status)), warnings, ready && next("Start"));
   show("lobby",
-    el("h1", {}, "Invite your friends"),
+    el("div", { className: "hero" }, el("h1", {}, "Invite your friends"), mascot(ready ? "happy" : "think")),
     el("p", {}, "They open the link or type this code:"),
-    el("div", { className: "code" }, state.code),
+    el("div", { className: "code sticker" }, state.code),
     el("button", { onclick: async () => {
       try { await navigator.clipboard.writeText(link); tell("Link copied."); } catch { tell(link, true); }
     } }, "Copy link"),
@@ -273,9 +293,11 @@ function lobby() {
 }
 
 function failed() {
-  show("failed", el("h1", {}, "That did not work"), el("p", {}, state.error),
+  show("failed", el("div", { className: "center" }, mascot("oops"), el("h1", { className: "sticker" }, "That did not work")), el("p", { className: "box" }, state.error),
     el("button", { className: "main", onclick: () => { store.forget(session); session = socket = null; history.replaceState(null, "", "/"); home(); } }, "Start again"));
 }
+
+const letter = (index) => el("span", { className: "letter", "aria-hidden": "true" }, String.fromCharCode(65 + index));
 
 const kindText = { single: "One answer", multiple: "Several answers can be right", open: "Write your answer" };
 
@@ -291,14 +313,16 @@ function question() {
     const { kind, prompt, options } = state.question;
     const input = kind === "open"
       ? el("textarea", { id: "text", maxLength: 3000, "aria-label": "Your answer", disabled: Boolean(state.mine), value: state.mine?.text ?? "" })
-      : el("div", { className: "choices" }, options.map((option, index) =>
+      : el("div", { className: "choices pick" }, options.map((option, index) =>
           el("label", { className: "choice" },
-            el("input", { type: kind === "single" ? "radio" : "checkbox", name: "pick", value: index, disabled: Boolean(state.mine), checked: state.mine?.picked.includes(index) ?? false }),
-            el("span", {}, option))));
+            letter(index),
+            el("span", { className: "text" }, option),
+            el("input", { type: kind === "single" ? "radio" : "checkbox", name: "pick", value: index, disabled: Boolean(state.mine), checked: state.mine?.picked.includes(index) ?? false }))));
     show(name,
       top(el("span", { id: "clock", role: "timer" })),
       el("div", { className: "bar" }, el("i")),
-      el("div", { className: "prompt" }, prompt),
+      el("div", { className: "prompt box" }, prompt),
+      mascot("think", "thinking"),
       input,
       state.mine ? el("p", { id: "waiting", style: "margin-top:20px" }) : el("button", { className: "main wide", onclick: () => answer(false) }, "Send answer"));
   }
@@ -331,7 +355,8 @@ function answer(timeUp) {
 }
 
 function grading() {
-  show("grading", top(), el("h1", {}, state.question.kind === "open" ? "Reading the answers…" : "Checking…"));
+  show("grading", top(), el("div", { className: "center" }, mascot("think"),
+    el("h1", { className: "sticker" }, state.question.kind === "open" ? "Reading the answers…" : "Checking…")));
 }
 
 function reveal() {
@@ -339,30 +364,43 @@ function reveal() {
   const mine = r.results.find((result) => result.id === state.you.id);
   const picked = state.mine?.picked ?? [];
   const source = r.source.file ? `${r.source.file}, page ${r.source.page}` : "";
+  const gained = Object.fromEntries(r.results.map((result) => [result.id, result.points]));
   show(`reveal-${state.index}`,
     top(),
-    el("div", { className: "mark" }, mine ? `+${mine.points}` : "0"),
-    el("div", { className: "prompt" }, q.prompt),
-    q.kind !== "open" && el("div", { className: "choices" }, q.options.map((option, index) => {
+    verdict(mine),
+    lesson(mine, q, r, source), // before the question, so that a phone shows it without scrolling
+    el("h2", {}, "The question"),
+    el("p", { className: "prompt" }, q.prompt),
+    q.kind !== "open" && el("div", { className: "choices reveal" }, q.options.map((option, index) => {
       const right = r.correct.includes(index);
       const wrong = !right && picked.includes(index);
       // Notes only where they help: on the right answers and on the player's mistakes.
       const note = (right || wrong) && r.option_notes[index];
       return el("div", { className: `choice ${right ? "right" : wrong ? "wrong" : ""}` },
-        el("span", {}, option, note && el("span", { className: "note" }, note)),
-        el("b", {}, right ? (picked.includes(index) ? "Right" : "Correct answer") : wrong ? "Your pick" : ""));
+        letter(index),
+        el("span", { className: "text" }, option, note && el("span", { className: "note" }, note)),
+        el("b", { className: "tag" }, right ? (picked.includes(index) ? "Right" : "Correct answer") : wrong ? "Your pick" : ""));
     })),
-    lesson(mine, q, r, source),
-    q.kind === "open" && r.results.length > 0 && [el("h2", {}, "Answers"), r.results.map(openResult)],
-    state.mode === "race" && [el("h2", {}, "Standings"), players((player) => player.score)],
-    next(state.index + 1 === state.total ? "See the result" : "Next question"));
+    q.kind === "open" && r.results.length > 0 && [el("h2", {}, "Answers"), el("div", { className: "answers" }, r.results.map(openResult))],
+    state.mode === "race" && [el("h2", {}, "Standings"),
+      players((player) => [el("strong", {}, `${player.score}`), `+${gained[player.id] ?? 0}`])],
+    el("div", { className: state.you.can_control ? "dock" : "wait" }, next(state.index + 1 === state.total ? "See the result" : "Next question")));
 }
 
-// After a mistake this is the most important part of the screen, so it says so.
+// The words carry the result too, because not everybody can tell green from red.
+function verdict(mine) {
+  const [tone, mood, text] = !mine ? ["wrong", "oops", "No answer"]
+    : mine.correctness === null ? ["", "think", "Not graded"]
+    : mine.correctness === 1 ? ["right", "win", "Right!"]
+    : mine.correctness > 0 ? ["", "happy", "Partly right"] : ["wrong", "oops", "Not this time"];
+  return el("div", { className: "verdict" },
+    el("h1", { className: `sticker ${tone}` }, text, mine?.points > 0 && el("span", {}, `+${mine.points}`)), mascot(mood));
+}
+
 function lesson(mine, q, r, source) {
   const correct = mine?.correctness === 1;
-  return el("section", { className: correct ? "lesson" : "lesson missed" },
-    el("h2", {}, correct ? "Why this is right" : mine ? (r.basis === "document" ? "What the slide says" : "The right answer") : "You did not answer. This is the solution"),
+  return el("section", { className: "lesson box" },
+    el("h2", {}, correct ? "Why this is right" : r.basis === "document" ? "What the slide says" : "The right answer"),
     el("p", {}, el("strong", {}, r.model_answer)),
     r.explanation && el("p", {}, r.explanation),
     q.kind === "open" && [el("p", {}, "A full answer mentions:"), el("ul", {}, r.rubric.map((point) =>
@@ -385,7 +423,7 @@ function openResult(result) {
       onclick: () => send({ type: "vote", player: result.id, agree }) }, text);
     action = el("div", { className: "row" }, el("span", {}, `${result.name} thinks this is right. Do you agree?`), vote(true, "Yes"), vote(false, "No"));
   }
-  return el("div", { className: "answer" },
+  return el("div", { className: "answer box" },
     el("strong", {}, `${result.name}: ${share}, ${result.points} points`),
     el("p", {}, result.text), result.feedback && el("p", { className: "note" }, result.feedback), action);
 }
@@ -396,9 +434,11 @@ function finished() {
   const title = state.mode === "solo" ? `${me.right} of ${state.total} right`
     : !first.score ? "Nobody scored this time" : first.id === me.id ? "You win" : `${first.name} wins`;
   show("finished",
-    el("h1", {}, title),
-    el("div", { className: "mark" }, `${me.score}`),
-    state.mode === "race" && players((player) => `${player.right}/${state.total} right · ${player.score}`),
+    el("div", { className: "center" },
+      mascot(state.mode === "solo" ? (me.right ? "win" : "oops") : first.id === me.id && first.score ? "win" : "happy"),
+      el("h1", { className: "sticker" }, title),
+      state.mode === "solo" && el("div", { className: "sticker mark" }, `${me.score}`)),
+    state.mode === "race" && players((player) => [el("strong", {}, `${player.score}`), `${player.right}/${state.total} right`]),
     state.mode === "race" && el("p", { className: "soft", style: "margin-top:12px" }, "On equal points, more right answers win, then less time."),
     state.missed > 0
       ? [el("h2", {}, "Learn what you missed"),
