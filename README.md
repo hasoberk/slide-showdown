@@ -66,7 +66,8 @@ PDF → pdf.py (text per page) → brain.py (LLM writes questions)
 Questions and rooms are kept in memory only and removed after three hours at most.
 Large uploads pass through a temporary file that is deleted when the request ends. Their text
 goes to the AI provider you choose. The database stores question type, estimated time and
-actual time, without names or questions. Only upload files that you are allowed to share.
+actual time, without names or questions. The browser remembers the player's name and a secret
+key for each room for three hours, so that a closed tab can return to the game. Only upload files that you are allowed to share.
 
 ## Known limits
 

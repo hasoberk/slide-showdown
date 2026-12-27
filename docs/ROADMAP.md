@@ -19,7 +19,8 @@ Last updated: 26 December 2026
 - [x] Missed questions as an Anki deck
 - [x] AI replies that hit the length limit: finished questions are kept, the missing ones are
   written again, and the player gets a clear message if nothing could be saved
-- [x] 70 automated tests, and two games played in Chrome
+- [x] Players return to a running game with the same name and score after closing the tab
+- [x] 73 automated tests, and two games played in Chrome
 
 ## Next: first public release
 
@@ -30,8 +31,9 @@ In this order. The release is ready when all of them are done.
    Improve the prompts in `app/brain.py` with these notes. Start with 5 questions, then try 20:
    the log says "cut off" when a reply hits the length limit.
 2. [ ] **Play on real phones.** Test Safari on iPhone and Chrome on Android over the same
-   Wi-Fi: joining, typing a long answer, locking the phone and coming back.
-3. [ ] **Run the tests on GitHub.** Add a GitHub Actions workflow that runs `pytest` for
+   Wi-Fi: joining, typing a long answer, locking the phone and coming back, and closing the
+   tab during a question and opening the link again.
+3. [x] **Run the tests on GitHub.** Add a GitHub Actions workflow that runs `pytest` for
    every pull request.
 4. [ ] **Put it online.** Build the Docker image, choose a host that supports WebSockets,
    and set the API key and a long `HOST_PASSCODE` as secrets.
@@ -54,6 +56,7 @@ In this order. The release is ready when all of them are done.
   for the questions alone, and Anthropic replies are limited to 16,000 including thinking
 - The Docker image and public hosting
 - Safari on iPhone
+- Returning after closing the tab on a real phone: only tested in Chromium with emulated phones
 
 ## Decisions
 
@@ -61,6 +64,7 @@ In this order. The release is ready when all of them are done.
 |---|---|
 | Rooms live in memory, not in a database | They last for hours, and uploaded material should not be stored |
 | The database only keeps anonymous answer times | Enough to correct the time limits, nothing personal |
+| The browser keeps each player's secret token for three hours, and the token is the only way back | A name or room code would let others take over an offline player. A different browser or a closed private window cannot return |
 | Creating a room needs a passcode with a real AI | Each room costs API credit |
 | The host does not see the questions first | The host plays too |
 | Written answers need the player's own words as evidence for each point | Blunts answers that try to talk the AI into full marks |
