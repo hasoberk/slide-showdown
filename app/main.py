@@ -16,6 +16,7 @@ from .brain import Brain, LLMBrain
 from .config import Settings, load_settings
 from .demo import DemoBrain
 from .llm import LLMClient
+from .models import Question
 from .pdf import PdfError, read_pages
 from .rooms import GameError, Player, Room, Rooms
 from .timing import TimingStore
@@ -24,6 +25,8 @@ STATIC = Path(__file__).parent / "static"
 MAX_FILES = 30
 MAX_UPLOAD = 200 * 1024 * 1024
 MAX_MESSAGE = 20_000
+# What a study card shows. The page builds the cards from this.
+CARD_FIELDS = {"prompt", "options", "correct", "model_answer", "explanation", "basis", "source_file", "source_page"}
 # A phone that locks or changes network is usually back within seconds.
 RECONNECT_GRACE = 5
 
@@ -147,15 +150,24 @@ def create_app(settings: Settings | None = None, brain: Brain | None = None) -> 
         await room.broadcast()
         return {"code": room.code, "token": player.token}
 
-    @app.get("/api/rooms/{code}/missed.apkg")
-    async def missed_cards(code: str, x_player_token: Annotated[str, Header()]):
+    def find_missed(code: str, token: str) -> tuple[Room, list[Question]]:
         room = find_room(code)
-        player = room.by_token(x_player_token)
+        player = room.by_token(token)
         if not player:
             raise HTTPException(403, "You are not in this room.")
         if room.state != "finished":
             raise HTTPException(409, "The game is not over yet.")
-        deck = await asyncio.to_thread(build_deck, f"Slide Showdown {room.code}", room.missed(player))
+        return room, room.missed(player)
+
+    @app.get("/api/rooms/{code}/missed.json")
+    async def missed_questions(code: str, x_player_token: Annotated[str, Header()]):
+        _, questions = find_missed(code, x_player_token)
+        return [q.model_dump(include=CARD_FIELDS) for q in questions]
+
+    @app.get("/api/rooms/{code}/missed.apkg")
+    async def missed_cards(code: str, x_player_token: Annotated[str, Header()]):
+        room, questions = find_missed(code, x_player_token)
+        deck = await asyncio.to_thread(build_deck, f"Slide Showdown {room.code}", questions)
         return Response(
             deck, media_type="application/octet-stream",
             headers={"Content-Disposition": f'attachment; filename="slide-showdown-{room.code}.apkg"'},

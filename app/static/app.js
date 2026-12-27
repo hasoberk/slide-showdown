@@ -28,14 +28,16 @@ function el(tag, props = {}, ...children) {
   return node;
 }
 
+const MATH = {
+  delimiters: [{ left: "$$", right: "$$", display: true }, { left: "$", right: "$", display: false }],
+  throwOnError: false,
+};
+
 function show(name, ...children) {
   const changed = shown !== name;
   shown = name;
   screen.replaceChildren(...present(children));
-  renderMathInElement(screen, {
-    delimiters: [{ left: "$$", right: "$$", display: true }, { left: "$", right: "$", display: false }],
-    throwOnError: false,
-  });
+  renderMathInElement(screen, MATH);
   if (changed) {
     scrollTo(0, 0);
     screen.focus({ preventScroll: true });
@@ -391,20 +393,75 @@ function finished() {
     state.mode === "race" && el("p", { className: "soft", style: "margin-top:12px" }, "On equal points, more right answers win, then less time."),
     state.missed > 0
       ? [el("h2", {}, "Learn what you missed"),
-         el("p", {}, `Your ${state.missed} missed ${state.missed === 1 ? "question" : "questions"} as cards for Anki.`),
-         el("button", { className: "main", onclick: download }, "Download Anki cards")]
+         el("p", {}, `Your ${state.missed} missed ${state.missed === 1 ? "question" : "questions"} as study cards. The file opens in your browser, on a computer or a phone.`),
+         el("div", { className: "row" },
+           el("button", { className: "main", onclick: downloadCards }, "Download study cards"),
+           el("button", { onclick: downloadAnki }, "Download for Anki")),
+         el("p", { className: "soft", style: "margin-top:12px" }, "The Anki file (.apkg) only opens if the Anki app is installed.")]
       : el("p", {}, "You missed nothing."));
 }
 
-async function download() {
+async function download(type, toBlob) {
   try {
-    const response = await request(`/api/rooms/${state.code}/missed.apkg`, { headers: { "X-Player-Token": session.token } });
-    const url = URL.createObjectURL(await response.blob());
-    el("a", { href: url, download: `slide-showdown-${state.code}.apkg` }).click();
+    const response = await request(`/api/rooms/${state.code}/missed.${type}`, { headers: { "X-Player-Token": session.token } });
+    const [blob, extension] = await toBlob(response);
+    const url = URL.createObjectURL(blob);
+    el("a", { href: url, download: `slide-showdown-${state.code}.${extension}` }).click();
     setTimeout(() => URL.revokeObjectURL(url), 10000);
   } catch (error) {
     tell(error.message);
   }
+}
+
+const downloadCards = () => download("json", async (response) =>
+  [new Blob([cardPage(await response.json())], { type: "text/html" }), "html"]);
+const downloadAnki = () => download("apkg", async (response) => [await response.blob(), "apkg"]);
+
+// --- study cards ---------------------------------------------------------------
+
+const CARD_STYLE = `
+:root { color-scheme: light dark; }
+body { max-width: 680px; margin: auto; padding: 24px 16px; font: 17px/1.5 system-ui, sans-serif; background: light-dark(#eef1fb, #101a3d); color: light-dark(#131b3a, #eef1ff); }
+article { margin: 20px 0; padding: 20px; border-radius: 6px; background: light-dark(#fff, #18234a); break-inside: avoid; overflow-wrap: anywhere; }
+h1 { line-height: 1.1; }
+p { white-space: pre-line; }
+.prompt { margin-top: 0; font-size: 20px; font-weight: 600; }
+summary { padding: 12px 0; font-weight: 700; color: light-dark(#2447c5, #8fa6ff); cursor: pointer; }
+.soft { font-size: 15px; color: light-dark(#525c80, #aab4dc); }`;
+
+// One file that opens in any browser, offline and without an app. It has no scripts, because
+// file previews on phones may not run them: <details> hides the answer, and the formulas are
+// already drawn as MathML, which needs no fonts or styles.
+function cardPage(questions) {
+  const title = `Slide Showdown ${state.code}: study cards`;
+  const page = el("html", {},
+    el("head", {},
+      el("meta", { charset: "utf-8" }),
+      el("meta", { name: "viewport", content: "width=device-width, initial-scale=1" }),
+      el("meta", { "http-equiv": "Content-Security-Policy", content: "default-src 'none'; style-src 'unsafe-inline'" }),
+      el("title", {}, title),
+      el("style", {}, CARD_STYLE)),
+    el("body", {},
+      el("h1", {}, title),
+      el("p", { className: "soft" }, "Answer first, then open the card to check yourself."),
+      questions.map(card)));
+  renderMathInElement(page.querySelector("body"), { ...MATH, output: "mathml" });
+  return `<!DOCTYPE html>\n${page.outerHTML}`;
+}
+
+function card(q) {
+  const source = q.source_file && `${q.source_file}, page ${q.source_page}`;
+  return el("article", {},
+    el("p", { className: "prompt" }, q.prompt),
+    q.options.length > 0 && el("ul", {}, q.options.map((option) => el("li", {}, option))),
+    el("details", {},
+      el("summary", {}, "Show the answer"),
+      q.correct.length > 0 && el("ul", {}, q.correct.map((index) => el("li", {}, el("strong", {}, q.options[index])))),
+      el("p", {}, q.model_answer),
+      q.explanation && el("p", {}, q.explanation),
+      q.basis === "document"
+        ? el("p", { className: "soft" }, source)
+        : el("p", { className: "soft" }, `The AI wrote this answer, it is not in the PDFs.${source ? ` Topic from ${source}.` : ""}`)));
 }
 
 // --- start --------------------------------------------------------------------

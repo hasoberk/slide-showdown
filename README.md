@@ -12,7 +12,7 @@ the style of your own exam.
 - **Sources:** every answer shows the PDF page it comes from, or says that the AI wrote it
 - **Up to 30 PDFs**, with questions in English or in the language of the PDFs
 - **Appeals:** if a written answer was graded wrongly, the other players can overrule the AI
-- **Solo mode**, and your missed questions as an Anki deck
+- **Solo mode**, and your missed questions as study cards: one file that opens in any browser, or an Anki deck
 
 ## Try it
 
