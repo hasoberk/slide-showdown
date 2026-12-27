@@ -34,7 +34,7 @@ Each fix needs a test that fails without it. Items 1 to 4 must be done before th
    Reject such text in `add_player()` and `answer()` in `app/rooms.py`, and log failed sends in
    `broadcast()`, except for closed connections.
    *Done when* the sender gets an error message and the other players keep playing.
-2. [ ] **Refuse oversized requests early.** Every POST may be 200 MB, also the one that only sends
+2. [x] **Refuse oversized requests early.** Every POST may be 200 MB, also the one that only sends
    a name, and the passcode is checked after the whole upload. In `app/main.py`, allow a few KB for
    joining, and check the passcode before the body is read, for example from a header that
    `app/static/app.js` sends.

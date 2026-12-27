@@ -1,6 +1,7 @@
 import json
 import time
 from io import BytesIO
+from urllib.parse import quote
 
 import httpx
 import pytest
@@ -38,9 +39,9 @@ def client(tmp_path, monkeypatch):
         yield client
 
 
-def create(client, data=None, content=None):
+def create(client, data=None, content=None, passcode=""):
     return client.post(
-        "/api/rooms", data={"name": "Ada", "count": 3} | (data or {}),
+        "/api/rooms", data={"name": "Ada", "count": 3} | (data or {}), headers={"X-Host-Passcode": quote(passcode)},
         files=[("exams", ("exam.pdf", content or pdf(), "application/pdf"))])
 
 
@@ -100,7 +101,7 @@ def open_room_with_replies(tmp_path, monkeypatch, *replies):
     settings = Settings("anthropic", "m", "k", "pass", str(tmp_path / "t.db"))
     brain = LLMBrain(LLMClient(settings, httpx.MockTransport(respond)))
     with TestClient(create_app(settings, brain)) as client:
-        host = create(client, {"passcode": "pass"}).json()
+        host = create(client, passcode="pass").json()
         with client.websocket_connect(f"/ws/{host['code']}") as socket:
             socket.send_json({"token": host["token"]})
             while (message := socket.receive_json())["state"] == "preparing":
@@ -226,9 +227,24 @@ def test_passcode(tmp_path, monkeypatch):
     with TestClient(create_app(settings)) as client:
         assert client.get("/api/config").json()["needs_passcode"]
         started = time.monotonic()
-        assert create(client, {"passcode": "wrong"}).status_code == 403
+        assert create(client, passcode="wrong").status_code == 403
         assert time.monotonic() - started >= 1
-        assert create(client, {"passcode": "şifre"}).status_code == 200
+        assert create(client, passcode="şifre").status_code == 200
+
+
+def body_that_must_not_be_read():
+    raise AssertionError("the body was read")
+    yield b""
+
+
+def test_large_requests_are_refused_without_reading_them(tmp_path):
+    settings = Settings(host_passcode="şifre", database_path=str(tmp_path / "t.db"))
+    with TestClient(create_app(settings)) as client:
+        def post(path, size):
+            return client.post(path, content=body_that_must_not_be_read(), headers={"Content-Length": str(size)})
+        assert post("/api/rooms/ABCDEF/players", 1_000_000).status_code == 413
+        assert post("/api/rooms", 1_000_000).status_code == 403
+        assert post("/api/rooms%0A", 1_000).status_code == 403  # the router accepts this path too
 
 
 def test_security_headers(client):

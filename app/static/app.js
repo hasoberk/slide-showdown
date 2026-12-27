@@ -137,7 +137,10 @@ function createForm() {
         files.forEach((file) => data.append(key, file));
       }
       if (!data.has("exams") && !data.has("notes")) throw new Error("Add at least one PDF.");
-      return request("/api/rooms", { method: "POST", body: data });
+      // A header, so that the server can refuse a wrong passcode without reading the files.
+      const headers = { "X-Host-Passcode": encodeURIComponent(data.get("passcode") ?? "") };
+      data.delete("passcode");
+      return request("/api/rooms", { method: "POST", headers, body: data });
     }) },
     el("div", { className: "pair" },
       field("exams", "Past exams (PDF)", el("input", { type: "file", accept: "application/pdf,.pdf", multiple: true }), "Set the style and the topics. Up to 30 PDFs in total"),
