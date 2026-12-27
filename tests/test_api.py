@@ -72,6 +72,19 @@ def test_a_whole_game(client):
     path = f"/api/rooms/{host['code']}/missed.apkg"
     assert client.get(path, headers={"X-Player-Token": guest["token"]}).content[:2] == b"PK"
     assert client.get(path, headers={"X-Player-Token": "wrong"}).status_code == 403
+    path = path.replace(".apkg", ".json")
+    room = client.app.state.rooms.get(host["code"])
+    missed = room.missed(room.by_token(guest["token"]))
+    cards = client.get(path, headers={"X-Player-Token": guest["token"]}).json()
+    assert cards and [c["prompt"] for c in cards] == [q.prompt for q in missed]
+    assert client.get(path, headers={"X-Player-Token": "wrong"}).status_code == 403
+
+
+@pytest.mark.parametrize("kind", ["json", "apkg"])
+def test_no_cards_before_the_game_is_over(client, kind):
+    host = create(client).json()
+    response = client.get(f"/api/rooms/{host['code']}/missed.{kind}", headers={"X-Player-Token": host["token"]})
+    assert response.status_code == 409 and "model_answer" not in response.text
 
 
 def open_room_with_replies(tmp_path, monkeypatch, *replies):

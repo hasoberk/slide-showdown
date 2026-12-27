@@ -17,11 +17,12 @@ Last updated: 26 December 2026
 - [x] Questions in English or in the language of the PDFs
 - [x] OpenAI, Anthropic and Gemini support, and a demo mode without an AI
 - [x] Missed questions as an Anki deck
+- [x] Missed questions as study cards in one HTML file that opens without Anki
 - [x] AI replies that hit the length limit: finished questions are kept, the missing ones are
   written again, and the player gets a clear message if nothing could be saved
 - [x] Players return to a running game with the same name and score after closing the tab
 - [x] Up to four more attempts when the AI service is overloaded or has a short failure
-- [x] 77 automated tests, and two games played in Chrome
+- [x] 79 automated tests, and two games played in Chrome
 
 ## Next: first public release
 
@@ -57,6 +58,7 @@ In this order. The release is ready when all of them are done.
   for the questions alone, and Anthropic replies are limited to 16,000 including thinking
 - The Docker image and public hosting
 - Safari on iPhone
+- Opening the downloaded study cards on a real phone: only tested in Chromium
 - Returning after closing the tab on a real phone: only tested in Chromium with emulated phones
 
 ## Decisions
@@ -70,4 +72,5 @@ In this order. The release is ready when all of them are done.
 | The host does not see the questions first | The host plays too |
 | Written answers need the player's own words as evidence for each point | Blunts answers that try to talk the AI into full marks |
 | Anthropic replies stay at 16,000 tokens | A longer reply without streaming can lose its connection. If cut-off replies are common in the real trial, add streaming and raise the limit |
+| Study cards are an HTML file without scripts, not a PDF or a picture | It opens with a double click, hides the answers, and shows formulas and every alphabet without extra fonts or libraries |
 | Plain JavaScript, no framework | Few screens, no build step, easy to read |
