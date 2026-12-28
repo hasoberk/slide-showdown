@@ -6,13 +6,14 @@ It cannot judge what matters, so it only asks about things the PDF defines
 
 import random
 import re
+import textwrap
 from collections.abc import Collection
 from dataclasses import dataclass
 
 from .brain import shuffled
 from .grounding import words
 from .llm import LLMError
-from .models import KINDS, Grade, Kind, Page, Question
+from .models import KINDS, MAX_MATCH_CHARS, Grade, Kind, Page, Question
 
 VERB = r"(?:is defined as|are defined as|refers to|consists of|is|are|means|si definisce|consiste in|è|sono)"
 SENTENCE = re.compile(rf"^(?:(?:The|An?|Il|Lo|La|Gli|Le|Un|Una)\s+|L')?(?P<term>[^,;:()]{{3,45}}?)\s+{VERB}\s+(?P<text>.+)$")
@@ -63,10 +64,10 @@ class DemoBrain:
     ) -> list[Question]:
         makers = [maker for kind, maker in (
             ("single", self._describe), ("truefalse", self._judge), ("multiple", self._pairs),
-            ("short", self._recall), ("single", self._name), ("open", self._explain),
+            ("matching", self._match), ("short", self._recall), ("single", self._name), ("open", self._explain),
         ) if kind in kinds]
         if not makers:
-            raise LLMError("Demo mode cannot write number questions. Pick another type or set an AI key.")
+            raise LLMError("Demo mode cannot write number or ordering questions. Pick another type or set an AI key.")
         definitions = find_definitions(pages)
         if len(definitions) < 4:
             raise LLMError(
@@ -105,6 +106,13 @@ class DemoBrain:
             options=["True", "False"], correct=[0 if shown is d else 1],
             option_notes=["This is the definition."] * 2 if shown is d
             else [f"This describes “{shown.term}”."] * 2)
+
+    def _match(self, d, others):
+        def short(text):
+            return textwrap.shorten(text.replace("$", ""), MAX_MATCH_CHARS, placeholder=" …")
+        return self._question(
+            d, kind="matching", estimated_seconds=60, prompt="Match each term with its definition.",
+            items=[d.term, *(o.term for o in others[:2])], options=[short(o.text) for o in (d, *others)])
 
     def _recall(self, d, others):
         return self._question(

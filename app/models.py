@@ -2,11 +2,12 @@ from typing import Annotated, Literal, get_args
 
 from pydantic import BaseModel, Field, StringConstraints, model_validator
 
-Kind = Literal["single", "multiple", "truefalse", "short", "number", "open"]
+Kind = Literal["single", "multiple", "truefalse", "matching", "ordering", "short", "number", "open"]
 KINDS: tuple[Kind, ...] = get_args(Kind)
 ONE_OPTION = ("single", "truefalse")
 TYPED = ("short", "number", "open")  # answered with the keyboard, not by picking an option
 MAX_TOLERANCE = 0.05
+MAX_MATCH_CHARS = 80
 Text = Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=2000)]
 Option = Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=400)]
 
@@ -27,6 +28,9 @@ class Question(BaseModel):
     kind: Kind
     prompt: Text
     options: list[Option] = Field(default_factory=list, max_length=8)
+    # Matching: the left side. The options are the right side.
+    items: list[Option] = Field(default_factory=list, max_length=6)
+    # Choices: the right options. Matching: the option of each item. Ordering: the options in the right order.
     correct: list[int] = Field(default_factory=list)
     model_answer: Text
     # Teaches the right answer from the source page. Shown to everybody after the question.
@@ -59,6 +63,8 @@ class Question(BaseModel):
             self.accepted = []
         if self.kind != "number":
             self.number, self.tolerance, self.unit = None, 0, ""
+        if self.kind != "matching":
+            self.items = []
         if self.kind in TYPED:
             self.options, self.correct, self.option_notes = [], [], []
             if self.kind == "open" and not self.rubric:
@@ -72,7 +78,9 @@ class Question(BaseModel):
                     self.tolerance = min(self.tolerance, abs(self.number) * MAX_TOLERANCE)
             return self
         if len(self.options) < 2 or len({o.casefold() for o in self.options}) != len(self.options):
-            raise ValueError("choice questions need at least two different options")
+            raise ValueError("these questions need at least two different options")
+        if self.kind in ("matching", "ordering"):
+            return self._check_arrangement()
         if len(self.option_notes) != len(self.options):
             self.option_notes = []  # a note on the wrong option would mislead, no note is fine
         self.correct = sorted(set(self.correct))
@@ -84,6 +92,24 @@ class Question(BaseModel):
             raise ValueError("true or false questions have two options")
         if self.kind == "multiple" and len(self.correct) == len(self.options):
             raise ValueError("multiple questions need at least one wrong option")
+        return self
+
+    def _check_arrangement(self) -> "Question":
+        """The LLM sends both kinds already solved, see the prompt. shuffled() mixes them before a game."""
+        self.option_notes = []
+        if self.kind == "ordering":
+            if len(self.options) < 3:
+                raise ValueError("ordering questions need at least three steps")
+            self.correct = list(range(len(self.options)))
+            return self
+        if len(self.items) < 3 or len({i.casefold() for i in self.items}) != len(self.items):
+            raise ValueError("matching questions need at least three different items")
+        if len(self.options) < len(self.items):
+            raise ValueError("every item needs an option")
+        # The page shows them in a drop-down list, which cannot draw formulas or hold long texts.
+        if any("$" in option or len(option) > MAX_MATCH_CHARS for option in self.options):
+            raise ValueError("the options of matching questions must be short and without formulas")
+        self.correct = list(range(len(self.items)))
         return self
 
 

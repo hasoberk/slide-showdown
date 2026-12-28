@@ -26,14 +26,26 @@ def _field(text: str) -> str:
     return re.sub(r"\$([^$\n]+)\$", r"\\(\1\\)", html.escape(text)).replace("\n", "<br>")
 
 
+def _list(texts: list[str], tag: str = "ul") -> str:
+    return f"<{tag}>" + "".join(f"<li>{_field(text)}</li>" for text in texts) + f"</{tag}>"
+
+
 def build_deck(name: str, questions: list[Question]) -> bytes:
     deck = genanki.Deck(zlib.crc32(name.encode()) + 1, name)
     for question in questions:
         front, back = _field(question.prompt), _field(question.model_answer)
         if question.explanation:
             back += f"<br><br>{_field(question.explanation)}"
-        if question.options:
-            front += "<ul>" + "".join(f"<li>{_field(o)}</li>" for o in question.options) + "</ul>"
+        if question.kind in ("matching", "ordering"):
+            right = [question.options[i] for i in question.correct]
+            if question.items:
+                front += _list(question.items)
+                back = _list([f"{item} → {option}" for item, option in zip(question.items, right)]) + back
+            else:
+                back = _list(right, "ol") + back
+            front += _list(question.options)
+        elif question.options:
+            front += _list(question.options)
             right = ", ".join(_field(question.options[i]) for i in question.correct)
             back = f"<b>{right}</b><br>{back}"
         source = f"{question.source_file}, page {question.source_page}" if question.source_file else ""

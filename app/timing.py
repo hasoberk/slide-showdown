@@ -10,6 +10,8 @@ BOUNDS: dict[str, tuple[int, int]] = {
     "single": (15, 240),
     "multiple": (20, 300),
     "truefalse": (15, 120),
+    "matching": (30, 300),
+    "ordering": (30, 300),
     "short": (20, 180),
     "number": (20, 600),
     "open": (45, 900),

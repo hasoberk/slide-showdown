@@ -115,7 +115,7 @@ def test_only_the_chosen_types_are_used(pages):
     assert "Allowed types: truefalse, number.\n" in client.sent[0]
 
 
-@pytest.mark.parametrize("kind", [kind for kind in KINDS if kind != "number"])
+@pytest.mark.parametrize("kind", [kind for kind in KINDS if kind not in ("number", "ordering")])
 def test_demo_mode_follows_the_chosen_types(kind):
     page = Page(file="n.pdf", number=1, is_exam=False, text=DEFINITIONS)
     questions = asyncio.run(DemoBrain().write_questions([page], 4, "pdf", {kind}))
@@ -124,9 +124,10 @@ def test_demo_mode_follows_the_chosen_types(kind):
         assert all(grade(q, [], q.accepted[0]) == 1 for q in questions)
 
 
-def test_demo_mode_has_no_number_questions():
-    with pytest.raises(LLMError, match="number"):
-        asyncio.run(DemoBrain().write_questions([], 4, "pdf", {"number"}))
+@pytest.mark.parametrize("kind", ["number", "ordering"])
+def test_demo_mode_says_what_it_cannot_write(kind):
+    with pytest.raises(LLMError, match=kind):
+        asyncio.run(DemoBrain().write_questions([], 4, "pdf", {kind}))
 
 
 def test_a_short_game_says_so(tmp_path):

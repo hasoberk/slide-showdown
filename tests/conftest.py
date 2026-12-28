@@ -29,6 +29,10 @@ def make(kind="single", **changes):
         data["accepted"] = ["stack"]
     elif kind == "number":
         data["number"] = 75
+    elif kind == "matching":
+        data |= {"items": ["one", "two", "three"], "options": ["1", "2", "3", "4"]}
+    elif kind == "ordering":
+        data["options"] = ["first", "second", "third", "fourth"]
     elif kind == "truefalse":
         data |= {"options": ["True", "False"], "correct": [1]}
     else:
