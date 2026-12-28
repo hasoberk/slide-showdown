@@ -4,7 +4,7 @@ Slide Showdown turns past exams and lecture slides into a live multiplayer quiz.
 your PDFs, share a room link, and compete with your friends on new questions written in
 the style of your own exam.
 
-- **Six question types:** one answer, several answers, true or false, short answers, numbers, and written answers. Pick one, several or all of them for each room
+- **Eight question types:** one answer, several answers, true or false, matching, putting in order, short answers, numbers, and written answers. Pick one, several or all of them for each room
 - **A time limit per question:** the AI estimates it, real games correct it
 - **Fair points:** being right gives up to 1000 points, speed at most 200 more, and typed answers get no speed bonus
 - **Questions worth asking:** a second AI pass solves each question and drops trivia and wrong answers

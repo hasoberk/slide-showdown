@@ -123,7 +123,7 @@ main .kodza-choice-cards__svg:not(#_) { width: 26px; height: 26px; }
 
 /* The question types when a room is created: small cards, "All types" across both. */
 main .types { --kz-choice-cards-min: 125px; --kz-choice-cards-gap: 12px; }
-@media (min-width: 600px) { main .types .kodza-choice-cards__list { grid-template-columns: repeat(3, minmax(0, 1fr)); } }
+@media (min-width: 600px) { main .types .kodza-choice-cards__list { grid-template-columns: repeat(4, minmax(0, 1fr)); } }
 main .types .kodza-choice-cards__card:not(#_) { min-height: 56px; padding-right: 42px; box-shadow: 3px 3px 0 var(--black); }
 main .types .kodza-choice-cards__card:first-child:not(#_) { grid-column: 1 / -1; }
 main .types .kodza-choice-cards__card:has(:disabled):not(#_) { opacity: .6; }
@@ -136,6 +136,15 @@ main .types :indeterminate ~ .kodza-choice-cards__mark::after { content: ""; pos
 .line { display: flex; align-items: center; gap: 12px; }
 .line input { flex: 1; font-size: 20px; }
 .unit { flex: none; max-width: 40%; font-size: 20px; font-weight: 900; overflow-wrap: anywhere; }
+
+/* Matching and putting in order. */
+.arrange { list-style: none; display: grid; gap: 15px; margin: 0; padding: 0; }
+.match { display: grid; gap: 8px; margin: 0; padding: 12px 14px; overflow-wrap: anywhere; }
+.match select { font-weight: 400; text-overflow: ellipsis; }
+.step { --tone: var(--mint); display: flex; align-items: center; gap: 8px; min-height: 64px; padding-right: 10px; border: var(--line); border-radius: 10px; background: var(--paper); box-shadow: var(--shadow); overflow-wrap: anywhere; }
+.step .text { flex: 1; padding: 10px 4px 10px 6px; font-weight: 500; }
+.step button { flex: none; width: 44px; min-height: 44px; padding: 0; touch-action: manipulation; }
+.unseen { position: absolute; width: 1px; height: 1px; margin: 0; overflow: hidden; clip-path: inset(50%); }
 
 /* The same options in the answer. */
 .choices { display: grid; gap: 15px; }

@@ -30,6 +30,7 @@ ROOM_GONE = 4004  # tells the page to forget the room
 NETWORK_GRACE = 1.0
 MAX_ANSWER_CHARS = 3000
 MAX_SHORT_CHARS = 100
+NOT_MATCHED = -1  # an item that the player left open
 APPEALABLE = ("open", "short")  # a right answer can be worded in a way that nobody expected
 # For all attempts together. Everybody waits for the slowest grade, and an appeal can replace it.
 GRADING_LIMIT = 45
@@ -39,6 +40,22 @@ State = Literal["preparing", "failed", "lobby", "question", "grading", "reveal",
 
 class GameError(Exception):
     """Has a message that is safe to show to the player."""
+
+
+def valid_pick(question: Question, picked: Any) -> list[int]:
+    """What the player chose, or nothing if it does not fit the question."""
+    lowest = NOT_MATCHED if question.kind == "matching" else 0
+    if not isinstance(picked, list) or not all(
+        type(i) is int and lowest <= i < len(question.options) for i in picked
+    ):
+        return []
+    if question.kind == "matching":
+        complete = len(picked) == len(question.items) and set(picked) != {NOT_MATCHED}
+        return picked if complete else []
+    if question.kind == "ordering":
+        return picked if sorted(picked) == sorted(question.correct) else []
+    picked = sorted(set(picked))
+    return picked[:1] if question.kind in ONE_OPTION else picked
 
 
 class Socket(Protocol):
@@ -208,12 +225,7 @@ class Room:
             picked = []
         else:
             text = ""
-            valid = isinstance(picked, list) and all(
-                type(i) is int and 0 <= i < len(question.options) for i in picked
-            )
-            picked = sorted(set(picked)) if valid else []
-            if question.kind in ONE_OPTION:
-                picked = picked[:1]
+            picked = valid_pick(question, picked)
         if text != printable(text):
             # Stored, it would make every later message to the whole room fail.
             raise GameError("Your answer has a character that cannot be shown.")
@@ -352,8 +364,8 @@ class Room:
             q = self.question
             mine = player.answers.get(self.index)
             view["question"] = {
-                "kind": q.kind, "prompt": q.prompt, "options": q.options, "unit": q.unit,
-                "time_limit": q.time_limit,
+                "kind": q.kind, "prompt": q.prompt, "options": q.options, "items": q.items,
+                "unit": q.unit, "time_limit": q.time_limit,
                 "seconds_left": max(0.0, q.time_limit - (time.monotonic() - self.started_at)),
             }
             view["mine"] = {"picked": mine.picked, "text": mine.text} if mine else None

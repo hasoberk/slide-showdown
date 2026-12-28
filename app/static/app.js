@@ -221,7 +221,7 @@ function typesField() {
   const card = (props, title, note) => pickCard({ type: "checkbox", checked: true, ...props }, null, title, note);
   const all = card({}, "All types", "Asks like your past exams");
   const cards = Object.entries(TYPES).map(([kind, { title }]) => {
-    const off = config.demo && kind === "number";
+    const off = config.demo && ["number", "ordering"].includes(kind);
     return card({ name: "kinds", value: kind, checked: !off, disabled: off }, title, off && "Needs an AI key");
   });
   const boxes = cards.map((node) => node.querySelector("input")).filter((box) => !box.disabled);
@@ -392,6 +392,8 @@ const TYPES = {
   single: { title: "One right answer", hint: "One answer" },
   multiple: { title: "Several right answers", hint: "Several answers can be right" },
   truefalse: { title: "True or false", hint: "True or false" },
+  matching: { title: "Matching", hint: "Match the pairs" },
+  ordering: { title: "Put in order", hint: "Put in order" },
   short: { title: "Short answer", hint: "Write a word or a few words" },
   number: { title: "Number", hint: "Write a number" },
   open: { title: "Written answer", hint: "Write your answer" },
@@ -423,6 +425,40 @@ const lineField = ({ kind, unit }) => el("div", { className: "line" },
     onkeydown: (event) => event.key === "Enter" && !event.isComposing && answer(false) }),
   unit && el("span", { className: "unit" }, unit));
 
+// Each item with a list of the options. -1 stands for an item that is still open.
+const matchField = (q) => el("div", { className: "arrange" }, q.items.map((item, index) =>
+  el("label", { className: "match box" }, el("span", {}, item),
+    el("select", { name: "match", disabled: Boolean(state.mine) },
+      [["Choose…", -1], ...q.options.map((option, value) => [option, value])].map(([text, value]) =>
+        el("option", { value, selected: value === (state.mine?.picked[index] ?? -1) }, text))))));
+
+// The numbers stay and the steps move. Buttons work with a finger, a mouse and a keyboard.
+function orderField(q) {
+  const status = el("p", { className: "unseen", role: "status" });
+  const list = el("ol", { className: "arrange" });
+  const move = (row, by) => {
+    const rows = [...list.children];
+    const place = rows.indexOf(row) + by;
+    if (place < 0 || place >= rows.length) return;
+    const focused = document.activeElement;
+    by < 0 ? rows[place].before(row) : rows[place].after(row);
+    focused.focus(); // moving an element takes the focus away
+    list.dataset.moved = "yes";
+    number();
+    status.textContent = `Now number ${place + 1} of ${rows.length}`;
+  };
+  const number = () => [...list.children].forEach((row, index) => { row.firstChild.textContent = index + 1; });
+  list.append(...(state.mine?.picked ?? q.options.map((_, index) => index)).map((value) => {
+    const button = (sign, label, by) => el("button", { type: "button", "aria-label": `${label}: ${q.options[value]}`, onclick: () => move(row, by) }, sign);
+    const row = el("li", { className: "step", "data-value": value },
+      el("span", { className: "letter" }), el("span", { className: "text" }, q.options[value]),
+      !state.mine && [button("↑", "Move up", -1), button("↓", "Move down", 1)]);
+    return row;
+  }));
+  number();
+  return el("div", {}, list, status);
+}
+
 // One mark per word: a mark is a single stroke, so a quote over several lines needs many.
 const marked = (text) => text.split(/\s+/).filter(Boolean).flatMap((word) =>
   [el("span", { className: "kodza-annotate", "data-annotate": "marker" }, word), " "]);
@@ -441,6 +477,8 @@ function question() {
     const input = kind === "open"
       ? el("textarea", { id: "text", maxLength: 3000, "aria-label": "Your answer", disabled: Boolean(state.mine), value: state.mine?.text ?? "" })
       : typed(kind) ? lineField(q)
+      : kind === "matching" ? matchField(q)
+      : kind === "ordering" ? orderField(q)
       : el("fieldset", { className: "kodza-choice-cards", "aria-label": TYPES[kind].hint },
           el("div", { className: "kodza-choice-cards__list" }, options.map((option, index) => choiceCard(q, option, index))));
     show(name,
@@ -474,7 +512,13 @@ function tick() {
 
 function answer(timeUp) {
   const text = document.getElementById("text")?.value ?? "";
-  const picked = [...screen.querySelectorAll("[name=pick]:checked")].map((input) => Number(input.value));
+  const matches = [...screen.querySelectorAll("[name=match]")].map((select) => Number(select.value));
+  const steps = [...screen.querySelectorAll(".step")].map((row) => Number(row.dataset.value));
+  // The order at the start is never right, so sending it unchanged is a slip.
+  if (steps.length && !screen.querySelector("[data-moved]")) return timeUp || tell("Move at least one step first.");
+  if (!timeUp && matches.includes(-1)) return tell("Choose a match for every line first.");
+  const picked = steps.length ? steps : matches.some((value) => value >= 0) ? matches
+    : [...screen.querySelectorAll("[name=pick]:checked")].map((input) => Number(input.value));
   if (!text.trim() && !picked.length) return timeUp || tell("Choose or write an answer first.");
   send({ type: "answer", index: state.index, picked, text });
 }
@@ -496,7 +540,8 @@ function reveal() {
     mine?.correctness === 1 ? lesson(q, r, source) : mistake(mine, q, r, source), // before the question, so that a phone shows it without scrolling
     el("h2", {}, "The question"),
     el("p", { className: "prompt" }, q.prompt),
-    !typed(q.kind) && el("div", { className: "choices" }, q.options.map((option, index) => {
+    arranged(q.kind) && el("div", { className: "choices" }, arrangement(q, r.correct, picked)),
+    !typed(q.kind) && !arranged(q.kind) && el("div", { className: "choices" }, q.options.map((option, index) => {
       const right = r.correct.includes(index);
       const wrong = !right && picked.includes(index);
       // After a mistake, the steps above already hold the notes.
@@ -541,6 +586,23 @@ function expected(q, r) {
   return [`Accepted: ${withUnit(r.number, q.unit)}${r.tolerance ? `, up to ${withUnit(r.tolerance, q.unit)} more or less` : ""}`];
 }
 
+const arranged = (kind) => kind === "matching" || kind === "ordering";
+
+// A solved matching or ordering question as lines of text. An open match has no option.
+const solved = (q, order) => order.map((option, index) =>
+  (q.kind === "matching" ? `${q.items[index]} → ${q.options[option] ?? "no match"}` : `${index + 1}. ${q.options[option]}`));
+
+// The right pairs or the right order, and what the player had instead.
+const arrangement = (q, correct, picked) => correct.map((option, index) => {
+  const matching = q.kind === "matching";
+  const place = matching ? index : picked.indexOf(option);
+  const right = picked.length > 0 && (matching ? picked[index] === option : place === index);
+  return el("div", { className: `choice ${right ? "right" : picked.length ? "wrong" : ""}` },
+    el("span", { className: "letter", "aria-hidden": "true" }, `${index + 1}`),
+    el("span", { className: "text" }, matching ? solved(q, correct)[index] : q.options[option]),
+    el("b", { className: "tag" }, right ? "Right" : !picked.length ? "" : matching ? "Wrong match" : `Your place: ${place + 1}`));
+});
+
 const rubric = (q, r, missing = []) => q.kind === "open" && [el("p", {}, "A full answer mentions:"), el("ul", {}, r.rubric.map((point) =>
   el("li", { className: missing.includes(point) ? "gap" : "" }, point, missing.includes(point) && " (missing in your answer)")))];
 
@@ -573,8 +635,11 @@ function mistake(mine, q, r, source) {
     el("ol", { className: "kodza-timeline" },
       typed(q.kind)
         ? mine?.text && step("", "", "Your answer", text(mine.text))
+        : arranged(q.kind) ? picked.length > 0 && step("", "", "Your answer", solved(q, picked).map((line) => text(line)))
         : [picked.filter((index) => !r.correct.includes(index)), r.correct].flat().map(option),
-      !single && step("right", "", typed(q.kind) ? "The right answer" : "Why", text(el("strong", {}, r.model_answer)), expected(q, r).map((line) => text(line)), r.explanation && text(r.explanation), rubric(q, r, mine?.missing)),
+      !single && step("right", "", typed(q.kind) || arranged(q.kind) ? "The right answer" : "Why",
+        arranged(q.kind) ? solved(q, r.correct).map((line) => text(el("strong", {}, line))) : text(el("strong", {}, r.model_answer)),
+        expected(q, r).map((line) => text(line)), r.explanation && text(r.explanation), rubric(q, r, mine?.missing)),
       step("slide", "", r.basis === "document" ? "What the slide says" : "Where it comes from", evidence(r, source))));
   steps = { key, node };
   return node;
@@ -652,8 +717,8 @@ function flipCard(q, position) {
     el("li", {}, el("span", { className: "kodza-flip-card__key" }, mark(q, index)), el("span", {}, q.options[index]))));
   return el("div", { className: "kodza-flip-card", "data-kodza-flip-card": "" },
     el("div", { className: "kodza-flip-card__inner" },
-      face("front", "Show the answer", title(q.prompt), options(q.options.map((_, index) => index))),
-      face("back", "Back to the question", options(q.correct), title(q.model_answer),
+      face("front", "Show the answer", title(q.prompt), q.items.length > 0 && text(q.items.join("\n")), options(q.options.map((_, index) => index))),
+      face("back", "Back to the question", arranged(q.kind) ? solved(q, q.correct).map((line) => text(line)) : options(q.correct), title(q.model_answer),
         q.explanation && text(q.explanation), text(origin(q)))));
 }
 
@@ -713,10 +778,12 @@ function origin(q) {
 function card(q) {
   return el("article", {},
     el("p", { className: "prompt" }, q.prompt),
+    q.items.length > 0 && el("ul", {}, q.items.map((item) => el("li", {}, item))),
     q.options.length > 0 && el("ul", {}, q.options.map((option) => el("li", {}, option))),
     el("details", {},
       el("summary", {}, "Show the answer"),
-      q.correct.length > 0 && el("ul", {}, q.correct.map((index) => el("li", {}, el("strong", {}, q.options[index])))),
+      arranged(q.kind) ? solved(q, q.correct).map((line) => el("p", {}, el("strong", {}, line)))
+        : q.correct.length > 0 && el("ul", {}, q.correct.map((index) => el("li", {}, el("strong", {}, q.options[index])))),
       el("p", {}, q.model_answer),
       q.explanation && el("p", {}, q.explanation),
       el("p", { className: "soft" }, origin(q))));

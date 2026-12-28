@@ -28,7 +28,7 @@ MAX_UPLOAD = 200 * 1024 * 1024
 MAX_JOIN = 4 * 1024  # a request to join holds only a name
 MAX_MESSAGE = 20_000
 # What a study card shows. The page builds the cards from this.
-CARD_FIELDS = {"kind", "prompt", "options", "correct", "model_answer", "explanation", "basis",
+CARD_FIELDS = {"kind", "prompt", "options", "items", "correct", "model_answer", "explanation", "basis",
                "source_file", "source_page"}
 # A phone that locks or changes network is usually back within seconds.
 RECONNECT_GRACE = 5
