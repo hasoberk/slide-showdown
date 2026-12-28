@@ -1,6 +1,8 @@
 import asyncio
 import json
+import logging
 import secrets
+import time
 from contextlib import asynccontextmanager
 from pathlib import Path
 from typing import Annotated, Literal
@@ -21,6 +23,8 @@ from .models import KINDS, Kind, Question
 from .pdf import PdfError, read_pages
 from .rooms import ROOM_GONE, GameError, Player, Room, Rooms
 from .timing import TimingStore
+
+log = logging.getLogger(__name__)
 
 STATIC = Path(__file__).parent / "static"
 MAX_FILES = 30
@@ -51,6 +55,9 @@ class JoinRequest(BaseModel):
 
 def create_app(settings: Settings | None = None, brain: Brain | None = None) -> FastAPI:
     settings = settings or load_settings()
+    # Uvicorn only sets up its own log lines. Without this, the app's timings would be lost.
+    logging.basicConfig(format="%(levelname)s:     %(message)s")
+    logging.getLogger("app").setLevel(logging.INFO)
     brain = brain or (DemoBrain() if settings.provider == "demo" else LLMBrain(LLMClient(settings)))
     rooms = Rooms(brain, TimingStore(settings.database_path))
 
@@ -131,6 +138,7 @@ def create_app(settings: Settings | None = None, brain: Brain | None = None) -> 
         if len(files) > MAX_FILES:
             raise HTTPException(400, f"Add at most {MAX_FILES} PDFs.")
         pages, warnings, names = [], [], set()
+        started = time.monotonic()
         for number, (file, is_exam) in enumerate(files, start=1):
             filename = (file.filename or "file.pdf")[-80:]
             if filename in names:  # sources are looked up by name, so names must differ
@@ -143,6 +151,7 @@ def create_app(settings: Settings | None = None, brain: Brain | None = None) -> 
                 warnings.append(str(error))
         if not pages:
             raise HTTPException(400, " ".join(warnings[:3]))
+        log.info("Read %d pages from %d PDFs in %.1f s", len(pages), len(files), time.monotonic() - started)
         room = rooms.create(mode)
         room.warnings = warnings
         try:
