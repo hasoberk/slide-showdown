@@ -18,6 +18,7 @@ Last updated: 28 December 2026
 - [x] OpenAI, Anthropic and Gemini support, and a demo mode without an AI
 - [x] Missed questions as an Anki deck
 - [x] Missed questions as study cards in one HTML file that opens without Anki
+- [x] After a mistake, steps from the player's answer to the right one and to the slide
 - [x] Missed questions as cards to turn over on the last screen
 - [x] AI replies that hit the length limit: finished questions are kept, the missing ones are
   written again, and the player gets a clear message if nothing could be saved
@@ -121,5 +122,5 @@ In this order. The release is ready when all of them are done.
 | Written answers need the player's own words as evidence for each point | Blunts answers that try to talk the AI into full marks |
 | Anthropic replies stay at 16,000 tokens | A longer reply without streaming can lose its connection. If cut-off replies are common in the real trial, add streaming and raise the limit |
 | Study cards are an HTML file without scripts, not a PDF or a picture | It opens with a double click, hides the answers, and shows formulas and every alphabet without extra fonts or libraries |
-| Five Kodza components (file upload, choice cards, annotated text, number stepper, flip card) are copied into `app/static/vendor/kodza` unchanged, and `style.css` gives them the comic look | They are plain HTML, CSS and JavaScript. Their license allows use inside an app but not passing the parts on by themselves. It does not mention public repositories, so ask Kodza if that must be certain |
+| Six Kodza components (file upload, choice cards, annotated text, number stepper, flip card, timeline) are copied into `app/static/vendor/kodza` unchanged, and `style.css` gives them the comic look | They are plain HTML, CSS and JavaScript. Their license allows use inside an app but not passing the parts on by themselves. It does not mention public repositories, so ask Kodza if that must be certain |
 | Plain JavaScript, no framework | Few screens, no build step, easy to read |

@@ -93,6 +93,20 @@ form { display: grid; gap: 20px; }
 @media (prefers-reduced-motion: reduce) { .deck .kodza-flip-card__face:not(#_), .deck .kodza-flip-card__face *:not(#_) { transition-property: none; } }
 .deck .kodza-flip-card__key:not(#_) { flex-basis: 18px; font-weight: 900; }
 
+/* The way from a wrong answer to the right one: a Kodza timeline with the option letters as dots. */
+.kodza-timeline { --kz-timeline-gap: 20px; --kz-timeline-line: light-dark(#bbb, #6a7290); }
+.kodza-timeline::before, .kodza-timeline .kodza-timeline__fill { left: 16px; width: 4px; }
+.kodza-timeline__item:not(#_) { --tone: var(--grey); grid-template-columns: 36px minmax(0, 1fr); column-gap: 14px; }
+.kodza-timeline__item.wrong:not(#_) { --tone: var(--red); }
+.kodza-timeline__item.right:not(#_) { --tone: var(--mint); }
+.kodza-timeline__item.slide:not(#_) { --tone: var(--yellow); }
+.kodza-timeline__item:not(#_)::before { content: attr(data-mark); display: grid; place-items: center; grid-column: 1; width: 34px; height: 34px; margin: 0; border: var(--line); background: var(--tone); color: var(--black); font-weight: 900; line-height: 1; }
+.kodza-timeline__item:not(#_)::after { display: none; }
+.kodza-timeline__body:not(#_) { grid-column: 2; grid-row: 1; justify-items: stretch; padding-top: 5px; overflow-wrap: anywhere; }
+.kodza-timeline__body > * { margin: 0; }
+.kodza-timeline__title:not(#_) { color: var(--ink); font-size: 18px; font-weight: 700; letter-spacing: 0; }
+.kodza-timeline__text:not(#_) { max-width: none; color: var(--ink); font-size: 16px; line-height: 1.5; white-space: pre-line; }
+
 /* The options of a question: Kodza choice cards with a letter in a colored cell. Kodza protects its
    rules with :not(#_), so the few that differ here need it too. */
 main .kodza-choice-cards { --kz-choice-cards-ink: var(--black); --kz-choice-cards-on-ink: #fff; --kz-choice-cards-border-hover: var(--ink); --kz-choice-cards-width: 100%; --kz-choice-cards-min: 300px; --kz-choice-cards-gap: 15px; }
