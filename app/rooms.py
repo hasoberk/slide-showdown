@@ -14,7 +14,7 @@ from typing import Any, Literal, Protocol
 
 from . import scoring
 from .answers import read_number
-from .brain import Brain
+from .brain import Brain, shuffled
 from .llm import LLMError
 from .models import KINDS, ONE_OPTION, TYPED, Grade, Kind, Page, Question, printable
 from .timing import TimingStore, time_limit
@@ -24,6 +24,7 @@ log = logging.getLogger(__name__)
 CODE_LETTERS = "ABCDEFGHJKMNPQRSTUVWXYZ23456789"  # without I, L, O, 0 and 1
 MAX_PLAYERS = 12
 MAX_ROOMS = 100
+MAX_REPLAYS = 100  # counted on their own, because starting one needs no passcode
 ROOM_LIFETIME = 3 * 60 * 60  # after the last activity
 ROOM_GONE = 4004  # tells the page to forget the room
 # Answers sent in the last moment still have to travel to the server.
@@ -102,8 +103,10 @@ class Player:
 
 
 class Room:
-    def __init__(self, code: str, mode: Literal["race", "solo"], brain: Brain, timings: TimingStore):
+    def __init__(self, code: str, mode: Literal["race", "solo"], brain: Brain, timings: TimingStore,
+                 replay: bool = False):
         self.code = code
+        self.replay = replay  # the player has seen these questions before
         self.mode = mode
         self.brain = brain
         self.timings = timings
@@ -137,12 +140,7 @@ class Room:
     ) -> None:
         try:
             questions = await self.brain.write_questions(pages, count, language, kinds)
-            factors = {kind: self.timings.factor(kind) for kind in {q.kind for q in questions}}
-            for question in questions:
-                question.time_limit = time_limit(
-                    question.kind, question.estimated_seconds, factors[question.kind]
-                )
-            self.questions = questions
+            self.set_questions(questions)
             if len(questions) < count:
                 self.warnings.append(
                     f"Only {len(questions)} of {count} questions were good enough. "
@@ -155,6 +153,14 @@ class Room:
             log.exception("Writing questions failed")
             self.state, self.error = "failed", "Something went wrong while writing the questions."
         await self.broadcast()
+
+    def set_questions(self, questions: list[Question]) -> None:
+        factors = {kind: self.timings.factor(kind) for kind in {q.kind for q in questions}}
+        for question in questions:
+            question.time_limit = time_limit(
+                question.kind, question.estimated_seconds, factors[question.kind]
+            )
+        self.questions = questions
 
     def add_player(self, name: str, is_host: bool = False) -> Player:
         name = " ".join(name.split())
@@ -269,6 +275,8 @@ class Room:
     async def _grade_one(self, question: Question, answer: Answer) -> Grade:
         if question.kind != "open":
             return Grade(correctness=scoring.grade(question, answer.picked, answer.text))
+        if self.replay:  # anybody can start one, so it must not cost API credit
+            return Grade(correctness=None, feedback="Compare your answer with the right one. Did you have it?")
         try:
             async with asyncio.timeout(GRADING_LIMIT):
                 return await self.brain.grade_open(question, answer.text)
@@ -277,6 +285,8 @@ class Room:
             return Grade(correctness=None, feedback="Could not be graded. You can appeal.")
 
     def _record_times(self, index: int) -> None:
+        if self.replay:  # known questions are answered faster
+            return
         question = self.questions[index]
         rows = []
         for player in self.online():
@@ -327,12 +337,14 @@ class Room:
             self.players.values(), key=lambda p: (-p.score, -p.right_count, p.right_time)
         )
 
-    def missed(self, player: Player) -> list[Question]:
+    def missed_indexes(self, player: Player) -> list[int]:
         return [
-            question
-            for index, question in enumerate(self.questions)
+            index for index in range(len(self.questions))
             if index not in player.answers or player.answers[index].correctness != 1
         ]
+
+    def missed(self, player: Player) -> list[Question]:
+        return [self.questions[index] for index in self.missed_indexes(player)]
 
     def view(self, player: Player) -> dict:
         """The room as one player may see it. Answers stay hidden until the reveal."""
@@ -341,6 +353,7 @@ class Room:
             "state": self.state,
             "code": self.code,
             "mode": self.mode,
+            "replay": self.replay,
             "error": self.error,
             "warnings": self.warnings if player.is_host else [],
             "index": self.index,
@@ -434,11 +447,31 @@ class Rooms:
 
     def create(self, mode: Literal["race", "solo"]) -> Room:
         self.remove_old()
-        if len(self.rooms) >= MAX_ROOMS:
+        if sum(not room.replay for room in self.rooms.values()) >= MAX_ROOMS:
             raise GameError("The server is full. Try again later.")
+        return self._add(mode)
+
+    def create_replay(self, questions: list[Question]) -> Room:
+        """A solo room with questions from an earlier test, ready to start."""
+        self.remove_old()
+        replays = [room for room in self.rooms.values() if room.replay]
+        if len(replays) >= MAX_REPLAYS:
+            # Finished or left ones make room for new ones. A test that somebody is solving stays.
+            left = [room for room in replays if not room.online()]
+            if not left:
+                raise GameError("The server is full. Try again later.")
+            oldest = min(left, key=lambda room: room.active_at)
+            oldest.close()
+            del self.rooms[oldest.code]
+        room = self._add("solo", replay=True)
+        room.set_questions([shuffled(question) for question in questions])
+        room.state = "lobby"
+        return room
+
+    def _add(self, mode: Literal["race", "solo"], replay: bool = False) -> Room:
         while (code := "".join(secrets.choice(CODE_LETTERS) for _ in range(6))) in self.rooms:
             pass
-        self.rooms[code] = Room(code, mode, self.brain, self.timings)
+        self.rooms[code] = Room(code, mode, self.brain, self.timings, replay)
         return self.rooms[code]
 
     def get(self, code: str) -> Room | None:

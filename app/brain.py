@@ -414,3 +414,13 @@ def shuffled(question: Question) -> Question:
             "correct": correct if question.kind in ("matching", "ordering") else sorted(correct),
         }
     )
+
+
+def solved(question: Question) -> Question:
+    """Undoes shuffled() for matching and ordering, because a question is only valid when it is solved."""
+    if question.kind not in ("matching", "ordering"):
+        return question
+    order = question.correct + [i for i in range(len(question.options)) if i not in question.correct]
+    return question.model_copy(update={
+        "options": [question.options[i] for i in order], "correct": list(range(len(question.correct))),
+    })

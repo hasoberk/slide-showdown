@@ -27,9 +27,10 @@ Last updated: 28 December 2026
 - [x] Up to four more attempts when the AI service is overloaded or has a short failure
 - [x] A comic look for every screen, with a mascot, a dark theme, and the slide explanation right
   below the result, so that a phone shows it first
+- [x] My tests: finished games stay in the browser, to be solved again completely or only the missed questions
 - [x] Up to four groups of questions are written and reviewed at the same time, each about its own part
   of the notes, and the log shows how long reading, writing and reviewing took
-- [x] 190 automated tests, and two games played in Chrome
+- [x] 195 automated tests, and two games played in Chrome
 
 ## First: fixes from the code review
 
@@ -117,7 +118,7 @@ In this order. The release is ready when all of them are done.
 - How well a real AI writes the five newer question types, and whether its list of accepted
   short answers is complete
 - The Docker image and public hosting
-- Safari on iPhone
+- Safari on iPhone. It may delete saved tests of a page that was not opened for a week
 - The comic look on real phones: only tested in Chromium with emulated phones
 - Opening the downloaded study cards on a real phone: only tested in Chromium
 - Returning after closing the tab on a real phone: only tested in Chromium with emulated phones
@@ -129,6 +130,8 @@ In this order. The release is ready when all of them are done.
 | Rooms live in memory, not in a database | They last for hours, and uploaded material should not be stored |
 | The database only keeps anonymous answer times | Enough to correct the time limits, nothing personal |
 | The browser keeps each player's secret token until three hours after the last activity, and the token is the only way back | A name or room code would let others take over an offline player. A different browser or a closed private window cannot return |
+| Finished tests are kept in the player's browser, not on the server | Uploaded material should not be stored, and there are no accounts. The price: another device or browser does not have them |
+| Solving a test again needs no passcode, and the player judges written answers | Friends who only joined do not have the passcode, and AI grading would let anybody spend API credit |
 | Creating a room needs a passcode with a real AI | Each room costs API credit |
 | The host does not see the questions first | The host plays too |
 | Written answers need the player's own words as evidence for each point | Blunts answers that try to talk the AI into full marks |

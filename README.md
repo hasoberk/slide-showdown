@@ -12,6 +12,7 @@ the style of your own exam.
 - **Sources:** every answer shows the PDF page it comes from, or says that the AI wrote it
 - **Up to 30 PDFs**, with questions in English or in the language of the PDFs
 - **Appeals:** if a written or short answer was graded wrongly, the other players can overrule the result
+- **My tests:** every finished game stays in your browser, so you can solve its questions again, all of them or only the missed ones
 - **Solo mode**, and your missed questions as study cards: one file that opens in any browser, or an Anki deck
 
 ## Try it
@@ -64,11 +65,14 @@ PDF → pdf.py (text per page) → brain.py (LLM writes questions, up to four gr
 
 ## Privacy
 
-Questions and rooms are kept in memory only and removed three hours after the last activity.
+On the server, questions and rooms are kept in memory only and removed three hours after the last activity.
 Large uploads pass through a temporary file that is deleted when the request ends. Their text
 goes to the AI provider you choose. The database stores question type, estimated time and
 actual time, without names or questions. The browser remembers the player's name and a secret
-key for each room, also until three hours after its last activity, so that a closed tab can return to the game. Only upload files that you are allowed to share.
+key for each room, also until three hours after its last activity, so that a closed tab can return to the game.
+It also keeps the questions of the last 50 finished tests, with the player's name and which questions
+were missed, until they are deleted under My tests or the browser data is cleared. Solving a test
+again sends its questions back to the server, which again keeps them in memory only. Only upload files that you are allowed to share.
 
 ## Known limits
 

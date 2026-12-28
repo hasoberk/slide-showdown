@@ -284,3 +284,54 @@ def test_question_types_are_chosen_when_the_room_is_created(client):
 
 def test_unknown_language(client):
     assert create(client, {"language": "Klingon"}).status_code == 422
+
+
+def finish(socket, code, token):
+    """Answers every question of a solo room and returns the last view."""
+    socket.send_json({"token": token})
+    total = wait_for(socket, "lobby")["total"]
+    socket.send_json({"type": "next", "index": -1})
+    for index in range(total):
+        wait_for(socket, "question")
+        socket.send_json({"type": "answer", "index": index, "picked": [0], "text": "some words"})
+        wait_for(socket, "reveal")
+        socket.send_json({"type": "next", "index": index})
+    return wait_for(socket, "finished")
+
+
+def test_a_finished_test_can_be_solved_again(tmp_path, monkeypatch):
+    monkeypatch.setattr("app.main.RECONNECT_GRACE", 0)
+    settings = Settings(host_passcode="pass", database_path=str(tmp_path / "t.db"))
+    with TestClient(create_app(settings)) as client:
+        host = create(client, {"mode": "solo"}, passcode="pass").json()
+        path, headers = f"/api/rooms/{host['code']}/test.json", {"X-Player-Token": host["token"]}
+        assert client.get(path, headers=headers).status_code == 409
+        with client.websocket_connect(f"/ws/{host['code']}") as socket:
+            finish(socket, **host)
+        assert client.get(path, headers={"X-Player-Token": "wrong"}).status_code == 403
+        test = client.get(path, headers=headers).json()
+        assert len(test["questions"]) == 3 and set(test["missed"]) <= {0, 1, 2}
+        # Without the passcode: a friend who only joined does not have it.
+        again = client.post("/api/replays", json={"name": "Ada", "questions": test["questions"]})
+        assert again.status_code == 200
+        with client.websocket_connect(f"/ws/{again.json()['code']}") as socket:
+            view = finish(socket, **again.json())
+        assert view["replay"] and view["total"] == 3 and view["mode"] == "solo"
+
+
+def test_a_replay_checks_what_the_browser_sends(client):
+    question = make().model_dump()
+
+    def post(**changes):
+        return client.post("/api/replays", json={"name": "Ada", "questions": [question]} | changes).status_code
+
+    assert post() == 200
+    assert post(questions=[]) == 422
+    assert post(questions=[question] * 21) == 422
+    assert post(questions=[question | {"correct": [9]}]) == 422
+    assert post(questions=[question | {"prompt": "x" * 1024 * 1024}]) == 413
+    assert post(name="") == 400
+    assert len(client.app.state.rooms.rooms) == 1
+    broken = json.dumps({"name": "Ada", "questions": [question | {"prompt": "\ud800"}]})
+    response = client.post("/api/replays", content=broken, headers={"Content-Type": "application/json"})
+    assert response.status_code == 422
