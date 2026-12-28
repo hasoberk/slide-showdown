@@ -77,6 +77,36 @@ form { display: grid; gap: 20px; }
 .refused { margin: 8px 0 0; color: var(--red-text); font-weight: 700; overflow-wrap: anywhere; }
 .refused:empty { display: none; }
 
+.kodza-number-stepper { --kz-number-width: 100%; --kz-number-height: 50px; --kz-number-radius: 8px; --kz-number-button-size: 44px; --kz-number-button-radius: 5px; --kz-number-button: var(--yellow); --kz-number-button-hover: var(--yellow); --kz-number-value-size: 18px; }
+.kodza-number-stepper__box:not(#_) { border: var(--line); }
+.kodza-number-stepper__button:not(#_) { min-height: 0; color: var(--black); box-shadow: none; }
+.kodza-number-stepper__button:disabled:not(#_) { color: var(--ink); }
+
+/* The missed questions as Kodza flip cards, in a row that scrolls sideways. */
+.deck { display: flex; align-items: flex-start; gap: 18px; margin: 0 -5px 20px 0; padding: 4px 5px 14px 0; overflow-x: auto; scroll-snap-type: x proximity; }
+.deck .kodza-flip-card { --kz-flip-card-back-bg: var(--mint); --kz-flip-card-back-fg: var(--black); --kz-flip-card-radius: 10px; --kz-flip-card-pad: 18px; --kz-flip-card-min-height: 300px; --kz-flip-card-border: transparent; flex: 0 0 min(88%, 340px); scroll-snap-align: start; }
+.deck .kodza-flip-card:only-child { flex-basis: 100%; }
+.deck .kodza-flip-card__face:not(#_) { border: var(--line); box-shadow: var(--shadow); overflow-wrap: anywhere; }
+.deck .kodza-flip-card__title:not(#_) { font-size: 19px; font-weight: 700; white-space: pre-line; }
+.deck .kodza-flip-card__toggle:not(#_) { min-height: 44px; box-shadow: none; }
+/* Without motion the answer must be visible at once, or its button cannot take the focus. */
+@media (prefers-reduced-motion: reduce) { .deck .kodza-flip-card__face:not(#_), .deck .kodza-flip-card__face *:not(#_) { transition-property: none; } }
+.deck .kodza-flip-card__key:not(#_) { flex-basis: 18px; font-weight: 900; }
+
+/* The way from a wrong answer to the right one: a Kodza timeline with the option letters as dots. */
+.kodza-timeline { --kz-timeline-gap: 20px; --kz-timeline-line: light-dark(#bbb, #6a7290); }
+.kodza-timeline::before, .kodza-timeline .kodza-timeline__fill { left: 16px; width: 4px; }
+.kodza-timeline__item:not(#_) { --tone: var(--grey); grid-template-columns: 36px minmax(0, 1fr); column-gap: 14px; }
+.kodza-timeline__item.wrong:not(#_) { --tone: var(--red); }
+.kodza-timeline__item.right:not(#_) { --tone: var(--mint); }
+.kodza-timeline__item.slide:not(#_) { --tone: var(--yellow); }
+.kodza-timeline__item:not(#_)::before { content: attr(data-mark); display: grid; place-items: center; grid-column: 1; width: 34px; height: 34px; margin: 0; border: var(--line); background: var(--tone); color: var(--black); font-weight: 900; line-height: 1; }
+.kodza-timeline__item:not(#_)::after { display: none; }
+.kodza-timeline__body:not(#_) { grid-column: 2; grid-row: 1; justify-items: stretch; padding-top: 5px; overflow-wrap: anywhere; }
+.kodza-timeline__body > * { margin: 0; }
+.kodza-timeline__title:not(#_) { color: var(--ink); font-size: 18px; font-weight: 700; letter-spacing: 0; }
+.kodza-timeline__text:not(#_) { max-width: none; color: var(--ink); font-size: 16px; line-height: 1.5; white-space: pre-line; }
+
 /* The options of a question: Kodza choice cards with a letter in a colored cell. Kodza protects its
    rules with :not(#_), so the few that differ here need it too. */
 main .kodza-choice-cards { --kz-choice-cards-ink: var(--black); --kz-choice-cards-on-ink: #fff; --kz-choice-cards-border-hover: var(--ink); --kz-choice-cards-width: 100%; --kz-choice-cards-min: 300px; --kz-choice-cards-gap: 15px; }
