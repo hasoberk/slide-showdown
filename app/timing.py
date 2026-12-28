@@ -9,6 +9,9 @@ from .models import Kind
 BOUNDS: dict[str, tuple[int, int]] = {
     "single": (15, 240),
     "multiple": (20, 300),
+    "truefalse": (15, 120),
+    "short": (20, 180),
+    "number": (20, 600),
     "open": (45, 900),
 }
 MIN_SAMPLES = 20

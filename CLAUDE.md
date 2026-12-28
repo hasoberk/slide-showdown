@@ -27,6 +27,7 @@ node --check app/static/app.js                            # syntax check, if Nod
 - `app/demo.py`: questions without an AI
 - `app/llm.py`: OpenAI, Anthropic and Gemini requests
 - `app/grounding.py`: checks that a quoted source is on the PDF page
+- `app/answers.py`: compares short answers and numbers without an AI
 - `app/scoring.py`, `app/timing.py`: points and time limits
 - `app/static/`: the page
 

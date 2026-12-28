@@ -8,13 +8,15 @@ import asyncio
 import logging
 import secrets
 import time
+from collections.abc import Collection
 from dataclasses import dataclass, field
 from typing import Any, Literal, Protocol
 
 from . import scoring
+from .answers import read_number
 from .brain import Brain
 from .llm import LLMError
-from .models import Grade, Page, Question, printable
+from .models import KINDS, ONE_OPTION, TYPED, Grade, Kind, Page, Question, printable
 from .timing import TimingStore, time_limit
 
 log = logging.getLogger(__name__)
@@ -27,6 +29,8 @@ ROOM_GONE = 4004  # tells the page to forget the room
 # Answers sent in the last moment still have to travel to the server.
 NETWORK_GRACE = 1.0
 MAX_ANSWER_CHARS = 3000
+MAX_SHORT_CHARS = 100
+APPEALABLE = ("open", "short")  # a right answer can be worded in a way that nobody expected
 # For all attempts together. Everybody waits for the slowest grade, and an appeal can replace it.
 GRADING_LIMIT = 45
 
@@ -111,15 +115,22 @@ class Room:
         if not task.cancelled() and task.exception():
             log.error("Room task failed", exc_info=task.exception())
 
-    async def prepare(self, pages: list[Page], count: int, language: str) -> None:
+    async def prepare(
+        self, pages: list[Page], count: int, language: str, kinds: Collection[Kind] = KINDS
+    ) -> None:
         try:
-            questions = await self.brain.write_questions(pages, count, language)
+            questions = await self.brain.write_questions(pages, count, language, kinds)
             factors = {kind: self.timings.factor(kind) for kind in {q.kind for q in questions}}
             for question in questions:
                 question.time_limit = time_limit(
                     question.kind, question.estimated_seconds, factors[question.kind]
                 )
             self.questions = questions
+            if len(questions) < count:
+                self.warnings.append(
+                    f"Only {len(questions)} of {count} questions were good enough. "
+                    "More PDFs or more question types can help."
+                )
             self.state = "lobby"
         except LLMError as error:
             self.state, self.error = "failed", str(error)
@@ -191,8 +202,9 @@ class Room:
             return
         question = self.question
         elapsed = min(time.monotonic() - self.started_at, question.time_limit)
-        if question.kind == "open":
-            text = text.strip()[:MAX_ANSWER_CHARS] if isinstance(text, str) else ""
+        if question.kind in TYPED:
+            longest = MAX_ANSWER_CHARS if question.kind == "open" else MAX_SHORT_CHARS
+            text = text.strip()[:longest] if isinstance(text, str) else ""
             picked = []
         else:
             text = ""
@@ -200,13 +212,16 @@ class Room:
                 type(i) is int and 0 <= i < len(question.options) for i in picked
             )
             picked = sorted(set(picked)) if valid else []
-            if question.kind == "single":
+            if question.kind in ONE_OPTION:
                 picked = picked[:1]
         if text != printable(text):
             # Stored, it would make every later message to the whole room fail.
             raise GameError("Your answer has a character that cannot be shown.")
         if not picked and not text:
             raise GameError("Your answer is empty.")
+        if question.kind == "number" and not read_number(text, question.unit):
+            unit = f" in {question.unit}" if question.unit else ""
+            raise GameError(f"Write one number{unit}, for example 12.5 or 3/4.")
         player.answers[index] = Answer(picked, text, elapsed)
         await self.close_if_complete()
 
@@ -241,7 +256,7 @@ class Room:
 
     async def _grade_one(self, question: Question, answer: Answer) -> Grade:
         if question.kind != "open":
-            return Grade(correctness=scoring.grade_choice(question, answer.picked))
+            return Grade(correctness=scoring.grade(question, answer.picked, answer.text))
         try:
             async with asyncio.timeout(GRADING_LIMIT):
                 return await self.brain.grade_open(question, answer.text)
@@ -267,7 +282,7 @@ class Room:
         answer = player.answers.get(self.index)
         if self.state != "reveal" or not answer or answer.appealed:
             return
-        if self.question.kind != "open" or answer.correctness == 1:
+        if self.question.kind not in APPEALABLE or answer.correctness == 1:
             return
         answer.appealed = True
         if self.mode == "solo":
@@ -337,7 +352,8 @@ class Room:
             q = self.question
             mine = player.answers.get(self.index)
             view["question"] = {
-                "kind": q.kind, "prompt": q.prompt, "options": q.options, "time_limit": q.time_limit,
+                "kind": q.kind, "prompt": q.prompt, "options": q.options, "unit": q.unit,
+                "time_limit": q.time_limit,
                 "seconds_left": max(0.0, q.time_limit - (time.monotonic() - self.started_at)),
             }
             view["mine"] = {"picked": mine.picked, "text": mine.text} if mine else None
@@ -355,6 +371,9 @@ class Room:
             "explanation": q.explanation,
             "option_notes": q.option_notes,
             "rubric": q.rubric,
+            "accepted": q.accepted,
+            "number": q.number,
+            "tolerance": q.tolerance,
             "basis": q.basis,
             "source": {"file": q.source_file, "page": q.source_page, "quote": q.source_quote[:300]},
             "results": [

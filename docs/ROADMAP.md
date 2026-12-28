@@ -6,7 +6,8 @@ Last updated: 28 December 2026
 
 - [x] Room creation with a link or a six-letter code, for up to 12 players
 - [x] Solo mode
-- [x] Single choice, multiple choice and written questions
+- [x] Single choice, multiple choice, true or false, short answer, number and written questions,
+  chosen in any combination when a room is created
 - [x] A time limit per question, estimated by the AI and corrected by real answer times
 - [x] Scoring: up to 1000 points for being right, up to 200 for speed, none for speed in written answers
 - [x] Appeals against the grading of written answers, decided by the other players
@@ -26,7 +27,7 @@ Last updated: 28 December 2026
 - [x] Up to four more attempts when the AI service is overloaded or has a short failure
 - [x] A comic look for every screen, with a mascot, a dark theme, and the slide explanation right
   below the result, so that a phone shows it first
-- [x] 79 automated tests, and two games played in Chrome
+- [x] 156 automated tests, and two games played in Chrome
 
 ## First: fixes from the code review
 
@@ -92,6 +93,7 @@ In this order. The release is ready when all of them are done.
 
 ## Later
 
+- [ ] Matching and putting in order, as two more question types
 - [ ] Show the picture of the slide in the explanation, not only its text
 - [ ] Read scanned PDFs with text recognition
 - [ ] Teams
@@ -104,6 +106,8 @@ In this order. The release is ready when all of them are done.
 - Requests to the real OpenAI, Anthropic and Gemini services: the tests use simulated replies
 - How often a 20-question game hits the length limit. The estimate is 11,000 to 17,000 tokens
   for the questions alone, and Anthropic replies are limited to 16,000 including thinking
+- How well a real AI writes true or false, short answer and number questions, and whether its
+  list of accepted short answers is complete
 - The Docker image and public hosting
 - Safari on iPhone
 - The comic look on real phones: only tested in Chromium with emulated phones
@@ -120,6 +124,9 @@ In this order. The release is ready when all of them are done.
 | Creating a room needs a passcode with a real AI | Each room costs API credit |
 | The host does not see the questions first | The host plays too |
 | Written answers need the player's own words as evidence for each point | Blunts answers that try to talk the AI into full marks |
+| Short answers and numbers are checked by the server, not by the AI | Free, instant and the same for everybody. Other wordings of a short answer are covered by a list from the AI, and an appeal covers the rest |
+| `1,234` counts as 1234 and as 1.234 | Countries write numbers differently, and a right result must not fail because of it |
+| Labelling a picture, drawing, speaking and file uploads are no question types | Only the text of the PDFs is read, and the others do not fit a live quiz |
 | Anthropic replies stay at 16,000 tokens | A longer reply without streaming can lose its connection. If cut-off replies are common in the real trial, add streaming and raise the limit |
 | Study cards are an HTML file without scripts, not a PDF or a picture | It opens with a double click, hides the answers, and shows formulas and every alphabet without extra fonts or libraries |
 | Six Kodza components (file upload, choice cards, annotated text, number stepper, flip card, timeline) are copied into `app/static/vendor/kodza` unchanged, and `style.css` gives them the comic look | They are plain HTML, CSS and JavaScript. Their license allows use inside an app but not passing the parts on by themselves. It does not mention public repositories, so ask Kodza if that must be certain |

@@ -268,8 +268,18 @@ def test_thirty_files_and_one_bad_one(client):
     created = upload(30)
     assert created.status_code == 200
     room = client.app.state.rooms.get(created.json()["code"])
-    assert len(room.warnings) == 1 and "scan.pdf" in room.warnings[0]
+    assert len(room.warnings) == 2 and "scan.pdf" in room.warnings[0] and "Only 5 of 8" in room.warnings[1]
     assert upload(31).status_code == 400
+
+
+def test_question_types_are_chosen_when_the_room_is_created(client):
+    code = create(client, {"kinds": ["truefalse", "short"]}).json()["code"]
+    room = client.app.state.rooms.get(code)
+    deadline = time.monotonic() + 5
+    while room.state == "preparing" and time.monotonic() < deadline:
+        time.sleep(0.01)
+    assert {q.kind for q in room.questions} == {"truefalse", "short"}
+    assert create(client, {"kinds": ["riddle"]}).status_code == 422
 
 
 def test_unknown_language(client):

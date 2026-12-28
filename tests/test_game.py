@@ -25,7 +25,7 @@ class Brain(DemoBrain):
     def __init__(self, questions, grade=Grade(correctness=0.5)):
         self.questions, self.grade = questions, grade
 
-    async def write_questions(self, pages, count, language):
+    async def write_questions(self, pages, count, language, kinds):
         return self.questions
 
     async def grade_open(self, question, answer):

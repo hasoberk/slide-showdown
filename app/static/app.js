@@ -216,6 +216,26 @@ function pdfField(id, text, title, hint) {
   return el("div", {}, el("label", { htmlFor: id }, text), root, refused);
 }
 
+// "All types" ticks every box, and shows a dash while only some are ticked.
+function typesField() {
+  const card = (props, title, note) => pickCard({ type: "checkbox", checked: true, ...props }, null, title, note);
+  const all = card({}, "All types", "Asks like your past exams");
+  const cards = Object.entries(TYPES).map(([kind, { title }]) => {
+    const off = config.demo && kind === "number";
+    return card({ name: "kinds", value: kind, checked: !off, disabled: off }, title, off && "Needs an AI key");
+  });
+  const boxes = cards.map((node) => node.querySelector("input")).filter((box) => !box.disabled);
+  const main = all.querySelector("input");
+  main.addEventListener("change", () => boxes.forEach((box) => { box.checked = main.checked; }));
+  boxes.forEach((box) => box.addEventListener("change", () => {
+    const ticked = boxes.filter((other) => other.checked).length;
+    main.checked = ticked === boxes.length;
+    main.indeterminate = ticked > 0 && ticked < boxes.length;
+  }));
+  return el("fieldset", { className: "kodza-choice-cards types" },
+    el("legend", {}, "Question types"), el("div", { className: "kodza-choice-cards__list" }, all, cards));
+}
+
 function createForm() {
   const button = el("button", { className: "main" }, "Create room");
   const option = (value, text) => el("option", { value }, text);
@@ -228,6 +248,7 @@ function createForm() {
         files.forEach((file) => data.append(key, file));
       }
       if (!data.has("exams") && !data.has("notes")) throw new Error("Add at least one PDF.");
+      if (!data.has("kinds")) throw new Error("Pick at least one question type.");
       // A header, so that the server can refuse a wrong passcode without reading the files.
       const headers = { "X-Host-Passcode": encodeURIComponent(data.get("passcode") ?? "") };
       data.delete("passcode");
@@ -242,6 +263,7 @@ function createForm() {
     el("div", { className: "pair" },
       numberField("count", "Questions", { min: 3, max: 20, value: 8 }),
       field("language", "Question language", el("select", { disabled: config.demo }, option("pdf", "Same as the PDFs"), option("en", "English")), config.demo && "Demo mode cannot translate")),
+    typesField(),
     config.needs_passcode && field("passcode", "Host passcode", el("input", { type: "password", required: true, autocomplete: "off" })),
     button);
 }
@@ -342,7 +364,7 @@ function players(detail) {
 function lobby() {
   const ready = state.state === "lobby";
   const link = `${location.origin}/#${state.code}`;
-  const warnings = state.warnings.length > 0 && el("div", { className: "warning" }, el("strong", {}, "Some files were left out"), state.warnings.map((text) => el("div", {}, text)));
+  const warnings = state.warnings.length > 0 && el("div", { className: "warning" }, el("strong", {}, "Good to know"), state.warnings.map((text) => el("div", {}, text)));
   const status = ready ? `${state.total} questions are ready.` : "Reading your PDFs and writing questions…";
   if (state.mode === "solo") return show("lobby",
     el("div", { className: "center" }, mascot(ready ? "happy" : "think"), el("h1", { className: "sticker" }, ready ? "Ready when you are" : "Preparing"), el("p", {}, status)), warnings, ready && next("Start"));
@@ -365,39 +387,62 @@ function failed() {
     el("button", { className: "main", onclick: () => { store.forget(session); session = socket = null; history.replaceState(null, "", "/"); home(); } }, "Start again"));
 }
 
-const letter = (index) => el("span", { className: "letter", "aria-hidden": "true" }, String.fromCharCode(65 + index));
+// The kinds of questions, in the order of the boxes when a room is created.
+const TYPES = {
+  single: { title: "One right answer", hint: "One answer" },
+  multiple: { title: "Several right answers", hint: "Several answers can be right" },
+  truefalse: { title: "True or false", hint: "True or false" },
+  short: { title: "Short answer", hint: "Write a word or a few words" },
+  number: { title: "Number", hint: "Write a number" },
+  open: { title: "Written answer", hint: "Write your answer" },
+};
+const typed = (kind) => ["short", "number", "open"].includes(kind);
 
-function choiceCard(kind, option, index) {
+// A, B, C, but the first letter of the word for true or false, in any language.
+const mark = (q, index) => (q.kind === "truefalse" ? [...q.options[index]][0].toUpperCase() : String.fromCharCode(65 + index));
+const letter = (q, index) => el("span", { className: "letter", "aria-hidden": "true" }, mark(q, index));
+
+function pickCard(input, sign, title, note) {
   return el("label", { className: "kodza-choice-cards__card" },
-    el("input", { className: "kodza-choice-cards__input", type: kind === "single" ? "radio" : "checkbox", name: "pick", value: index,
-      disabled: Boolean(state.mine), checked: state.mine?.picked.includes(index) ?? false }),
-    letter(index),
-    el("span", { className: "kodza-choice-cards__title" }, option),
+    el("input", { className: "kodza-choice-cards__input", ...input }),
+    sign,
+    el("span", { className: "kodza-choice-cards__title" }, title, note && el("span", { className: "note" }, note)),
     el("span", { className: "kodza-choice-cards__mark", "aria-hidden": "true" },
       svg("svg", { class: "kodza-choice-cards__svg", viewBox: "0 0 20 20", width: 20, height: 20 },
         svg("path", { class: "kodza-choice-cards__check", d: "M6 10.4l2.6 2.6L14 7.4", pathLength: 1 }))));
 }
 
+const choiceCard = (q, option, index) => pickCard({ type: q.kind === "multiple" ? "checkbox" : "radio", name: "pick", value: index,
+  disabled: Boolean(state.mine), checked: state.mine?.picked.includes(index) ?? false }, letter(q, index), option);
+
+// A short answer or a number. The browser must not correct or suggest words. There is no number
+// keypad, because the one on the iPhone has no minus sign.
+const lineField = ({ kind, unit }) => el("div", { className: "line" },
+  el("input", { id: "text", type: "text", maxLength: 100, autocomplete: "off", autocapitalize: "off", autocorrect: "off", spellcheck: false, enterKeyHint: "send",
+    "aria-label": unit ? `${TYPES[kind].hint} in ${unit}` : TYPES[kind].hint, disabled: Boolean(state.mine), value: state.mine?.text ?? "",
+    onkeydown: (event) => event.key === "Enter" && !event.isComposing && answer(false) }),
+  unit && el("span", { className: "unit" }, unit));
+
 // One mark per word: a mark is a single stroke, so a quote over several lines needs many.
 const marked = (text) => text.split(/\s+/).filter(Boolean).flatMap((word) =>
   [el("span", { className: "kodza-annotate", "data-annotate": "marker" }, word), " "]);
 
-const kindText = { single: "One answer", multiple: "Several answers can be right", open: "Write your answer" };
-
 function top(right) {
   return el("div", { className: "meta" },
-    el("span", {}, `Question ${state.index + 1} of ${state.total} · ${kindText[state.question.kind]}`), right);
+    el("span", {}, `Question ${state.index + 1} of ${state.total} · ${TYPES[state.question.kind].hint}`), right);
 }
 
 function question() {
   const name = `question-${state.index}-${Boolean(state.mine)}`;
   deadline = performance.now() + state.question.seconds_left * 1000;
   if (shown !== name) {
-    const { kind, prompt, options } = state.question;
+    const q = state.question;
+    const { kind, prompt, options } = q;
     const input = kind === "open"
       ? el("textarea", { id: "text", maxLength: 3000, "aria-label": "Your answer", disabled: Boolean(state.mine), value: state.mine?.text ?? "" })
-      : el("fieldset", { className: "kodza-choice-cards", "aria-label": kindText[kind] },
-          el("div", { className: "kodza-choice-cards__list" }, options.map((option, index) => choiceCard(kind, option, index))));
+      : typed(kind) ? lineField(q)
+      : el("fieldset", { className: "kodza-choice-cards", "aria-label": TYPES[kind].hint },
+          el("div", { className: "kodza-choice-cards__list" }, options.map((option, index) => choiceCard(q, option, index))));
     show(name,
       top(el("span", { id: "clock", role: "timer" })),
       el("div", { className: "bar" }, el("i")),
@@ -451,17 +496,17 @@ function reveal() {
     mine?.correctness === 1 ? lesson(q, r, source) : mistake(mine, q, r, source), // before the question, so that a phone shows it without scrolling
     el("h2", {}, "The question"),
     el("p", { className: "prompt" }, q.prompt),
-    q.kind !== "open" && el("div", { className: "choices" }, q.options.map((option, index) => {
+    !typed(q.kind) && el("div", { className: "choices" }, q.options.map((option, index) => {
       const right = r.correct.includes(index);
       const wrong = !right && picked.includes(index);
       // After a mistake, the steps above already hold the notes.
       const note = right && mine?.correctness === 1 && r.option_notes[index];
       return el("div", { className: `choice ${right ? "right" : wrong ? "wrong" : ""}` },
-        letter(index),
+        letter(q, index),
         el("span", { className: "text" }, option, note && el("span", { className: "note" }, note)),
         el("b", { className: "tag" }, right ? (picked.includes(index) ? "Right" : "Correct answer") : wrong ? "Your pick" : ""));
     })),
-    q.kind === "open" && r.results.length > 0 && [el("h2", {}, "Answers"), el("div", { className: "answers" }, r.results.map(openResult))],
+    typed(q.kind) && r.results.length > 0 && [el("h2", {}, "Answers"), el("div", { className: "answers" }, r.results.map((result) => typedResult(q, result)))],
     state.mode === "race" && [el("h2", {}, "Standings"),
       players((player) => [el("strong", {}, `${player.score}`), `+${gained[player.id] ?? 0}`])],
     el("div", { className: state.you.can_control ? "dock" : "wait" }, next(state.index + 1 === state.total ? "See the result" : "Next question")));
@@ -481,9 +526,19 @@ function lesson(q, r, source) {
   return el("section", { className: "lesson box" },
     el("h2", {}, "Why this is right"),
     el("p", {}, el("strong", {}, r.model_answer)),
+    expected(q, r).map((line) => el("p", {}, line)),
     r.explanation && el("p", {}, r.explanation),
     rubric(q, r),
     evidence(r, source));
+}
+
+const withUnit = (value, unit) => (unit ? `${value} ${unit}` : `${value}`);
+
+// What counted as right when the answer was typed.
+function expected(q, r) {
+  if (q.kind === "short") return [`Accepted: ${r.accepted.join(", ")}`];
+  if (q.kind !== "number") return [];
+  return [`Accepted: ${withUnit(r.number, q.unit)}${r.tolerance ? `, up to ${withUnit(r.tolerance, q.unit)} more or less` : ""}`];
 }
 
 const rubric = (q, r, missing = []) => q.kind === "open" && [el("p", {}, "A full answer mentions:"), el("ul", {}, r.rubric.map((point) =>
@@ -502,7 +557,7 @@ function mistake(mine, q, r, source) {
   if (steps.key === key) return steps.node;
   const picked = state.mine?.picked ?? [];
   // A single right answer carries the explanation itself, so that a phone needs less scrolling.
-  const single = q.kind === "single";
+  const single = q.kind === "single" || q.kind === "truefalse";
   const why = r.explanation || r.model_answer;
   const step = (tone, mark, title, ...body) => el("li", { className: `kodza-timeline__item ${tone}`, "data-mark": mark },
     el("div", { className: "kodza-timeline__body" }, el("h3", { className: "kodza-timeline__title" }, title), body));
@@ -510,28 +565,29 @@ function mistake(mine, q, r, source) {
   const option = (index) => {
     const right = r.correct.includes(index);
     const label = !right ? "Your pick." : picked.includes(index) ? "You found this one." : "The right answer.";
-    return step(right ? "right" : "wrong", String.fromCharCode(65 + index), q.options[index],
+    return step(right ? "right" : "wrong", mark(q, index), q.options[index],
       text(el("strong", {}, label), " ", (right && single ? why : r.option_notes[index]) ?? ""));
   };
   const node = el("section", { className: "lesson box" },
     el("h2", {}, "Step by step"),
     el("ol", { className: "kodza-timeline" },
-      q.kind === "open"
+      typed(q.kind)
         ? mine?.text && step("", "", "Your answer", text(mine.text))
         : [picked.filter((index) => !r.correct.includes(index)), r.correct].flat().map(option),
-      !single && step("right", "", q.kind === "open" ? "The right answer" : "Why", text(el("strong", {}, r.model_answer)), r.explanation && text(r.explanation), rubric(q, r, mine?.missing)),
+      !single && step("right", "", typed(q.kind) ? "The right answer" : "Why", text(el("strong", {}, r.model_answer)), expected(q, r).map((line) => text(line)), r.explanation && text(r.explanation), rubric(q, r, mine?.missing)),
       step("slide", "", r.basis === "document" ? "What the slide says" : "Where it comes from", evidence(r, source))));
   steps = { key, node };
   return node;
 }
 
-function openResult(result) {
+function typedResult(q, result) {
   const own = result.id === state.you.id;
-  const share = result.correctness === null ? "not graded" : `${Math.round(result.correctness * 100)}%`;
+  const share = result.correctness === null ? "not graded"
+    : q.kind !== "open" ? (result.correctness === 1 ? "right" : "wrong") : `${Math.round(result.correctness * 100)}%`;
   let action = null;
   if (result.accepted) action = el("p", { className: "soft" }, "Appeal accepted.");
   else if (own && result.appealed) action = el("p", { className: "soft" }, "Appeal sent. The others decide.");
-  else if (own && result.correctness !== 1)
+  else if (own && result.correctness !== 1 && q.kind !== "number") // two numbers leave nothing to argue about
     action = el("button", { onclick: () => send({ type: "appeal" }) }, state.mode === "solo" ? "I was right" : "Appeal");
   else if (!own && result.appealed) {
     const vote = (agree, text) => el("button", { "aria-pressed": String(result.my_vote === agree), className: result.my_vote === agree ? "main" : "",
@@ -593,7 +649,7 @@ function flipCard(q, position) {
   const title = (text) => el("h3", { className: "kodza-flip-card__title" }, text);
   const text = (...content) => el("p", { className: "kodza-flip-card__text" }, content);
   const options = (indexes) => indexes.length > 0 && el("ul", { className: "kodza-flip-card__rows" }, indexes.map((index) =>
-    el("li", {}, el("span", { className: "kodza-flip-card__key" }, String.fromCharCode(65 + index)), el("span", {}, q.options[index]))));
+    el("li", {}, el("span", { className: "kodza-flip-card__key" }, mark(q, index)), el("span", {}, q.options[index]))));
   return el("div", { className: "kodza-flip-card", "data-kodza-flip-card": "" },
     el("div", { className: "kodza-flip-card__inner" },
       face("front", "Show the answer", title(q.prompt), options(q.options.map((_, index) => index))),

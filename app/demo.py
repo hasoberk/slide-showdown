@@ -6,12 +6,13 @@ It cannot judge what matters, so it only asks about things the PDF defines
 
 import random
 import re
+from collections.abc import Collection
 from dataclasses import dataclass
 
 from .brain import shuffled
 from .grounding import words
 from .llm import LLMError
-from .models import Grade, Page, Question
+from .models import KINDS, Grade, Kind, Page, Question
 
 VERB = r"(?:is defined as|are defined as|refers to|consists of|is|are|means|si definisce|consiste in|è|sono)"
 SENTENCE = re.compile(rf"^(?:(?:The|An?|Il|Lo|La|Gli|Le|Un|Una)\s+|L')?(?P<term>[^,;:()]{{3,45}}?)\s+{VERB}\s+(?P<text>.+)$")
@@ -57,7 +58,15 @@ class DemoBrain:
     async def close(self) -> None:
         pass
 
-    async def write_questions(self, pages: list[Page], count: int, language: str) -> list[Question]:
+    async def write_questions(
+        self, pages: list[Page], count: int, language: str, kinds: Collection[Kind] = KINDS
+    ) -> list[Question]:
+        makers = [maker for kind, maker in (
+            ("single", self._describe), ("truefalse", self._judge), ("multiple", self._pairs),
+            ("short", self._recall), ("single", self._name), ("open", self._explain),
+        ) if kind in kinds]
+        if not makers:
+            raise LLMError("Demo mode cannot write number questions. Pick another type or set an AI key.")
         definitions = find_definitions(pages)
         if len(definitions) < 4:
             raise LLMError(
@@ -65,9 +74,8 @@ class DemoBrain:
                 "Set an AI key to get real exam questions."
             )
         random.shuffle(definitions)
-        makers = (self._describe, self._name, self._pairs, self._explain)
         return [
-            shuffled(makers[i % 4](definition, random.sample([d for d in definitions if d != definition], 3)))
+            shuffled(makers[i % len(makers)](definition, random.sample([d for d in definitions if d != definition], 3)))
             for i, definition in enumerate(definitions[:count])
         ]
 
@@ -89,6 +97,19 @@ class DemoBrain:
             d, kind="single", estimated_seconds=25, prompt=f"What is described here?\n“{d.text}”",
             options=[d.term, *(o.term for o in others)], correct=[0],
             option_notes=["This is the right term.", *(f"{o.term}: {o.text}"[:400] for o in others)])
+
+    def _judge(self, d, others):
+        shown = random.choice([d, others[0]])
+        return self._question(
+            d, kind="truefalse", estimated_seconds=20, prompt=f"“{d.term}” means:\n{shown.text}",
+            options=["True", "False"], correct=[0 if shown is d else 1],
+            option_notes=["This is the definition."] * 2 if shown is d
+            else [f"This describes “{shown.term}”."] * 2)
+
+    def _recall(self, d, others):
+        return self._question(
+            d, kind="short", estimated_seconds=30, prompt=f"Which term is described here?\n“{d.text}”",
+            accepted=[d.term])
 
     def _pairs(self, d, others):
         a, b, c = others

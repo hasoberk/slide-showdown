@@ -17,7 +17,7 @@ from .brain import Brain, LLMBrain
 from .config import Settings, load_settings
 from .demo import DemoBrain
 from .llm import LLMClient
-from .models import Question
+from .models import KINDS, Kind, Question
 from .pdf import PdfError, read_pages
 from .rooms import ROOM_GONE, GameError, Player, Room, Rooms
 from .timing import TimingStore
@@ -28,7 +28,8 @@ MAX_UPLOAD = 200 * 1024 * 1024
 MAX_JOIN = 4 * 1024  # a request to join holds only a name
 MAX_MESSAGE = 20_000
 # What a study card shows. The page builds the cards from this.
-CARD_FIELDS = {"prompt", "options", "correct", "model_answer", "explanation", "basis", "source_file", "source_page"}
+CARD_FIELDS = {"kind", "prompt", "options", "correct", "model_answer", "explanation", "basis",
+               "source_file", "source_page"}
 # A phone that locks or changes network is usually back within seconds.
 RECONNECT_GRACE = 5
 
@@ -120,6 +121,7 @@ def create_app(settings: Settings | None = None, brain: Brain | None = None) -> 
         mode: Annotated[Literal["race", "solo"], Form()] = "race",
         count: Annotated[int, Form(ge=3, le=20)] = 8,
         language: Annotated[Literal["pdf", "en"], Form()] = "pdf",
+        kinds: Annotated[list[Kind], Form()] = list(KINDS),
         exams: Annotated[list[UploadFile] | None, File()] = None,
         notes: Annotated[list[UploadFile] | None, File()] = None,
     ):
@@ -148,7 +150,7 @@ def create_app(settings: Settings | None = None, brain: Brain | None = None) -> 
         except GameError:
             del rooms.rooms[room.code]
             raise
-        room.spawn(room.prepare(pages, count, language))
+        room.spawn(room.prepare(pages, count, language, set(kinds)))
         return {"code": room.code, "token": player.token}
 
     @app.post("/api/rooms/{code}/players")
