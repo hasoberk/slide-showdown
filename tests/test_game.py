@@ -3,8 +3,9 @@ import asyncio
 import pytest
 from conftest import make
 
+from app.brain import shuffled, solved
 from app.demo import DemoBrain
-from app.models import Grade
+from app.models import Grade, Question
 from app.rooms import ROOM_GONE, ROOM_LIFETIME, GameError, Rooms
 from app.timing import TimingStore
 
@@ -248,4 +249,49 @@ def test_joining_rules(tmp_path):
         for name in ("ada", " ", "x" * 21):
             with pytest.raises(GameError):
                 room.add_player(name)
+    asyncio.run(run())
+
+
+def test_a_solved_question_survives_shuffling_and_a_new_check():
+    for kind in ("matching", "ordering"):
+        for _ in range(20):
+            question = make(kind)
+            back = Question.model_validate(solved(shuffled(question)).model_dump())
+            pairs = [back.options[i] for i in back.correct]
+            assert pairs == [question.options[i] for i in question.correct]
+            assert sorted(back.options) == sorted(question.options)
+
+
+def test_a_replay_costs_nothing_and_does_not_change_the_time_limits(tmp_path):
+    async def run():
+        rooms = Rooms(Brain([], grade=AssertionError("asked the AI")), TimingStore(str(tmp_path / "t.db")))
+        rooms.timings.record = lambda rows: pytest.fail("recorded a replay")
+        room = rooms.create_replay([make("open", time_limit=1)])
+        ada = room.add_player("Ada", is_host=True)
+        ada.sockets.add(Socket())
+        assert room.questions[0].time_limit > 1  # set by the server, not by the browser
+        await room.next(ada, -1)
+        await room.answer(ada, 0, None, "last in, first out")
+        await settle()
+        assert room.state == "reveal" and ada.answers[0].correctness is None
+        await room.appeal(ada)  # "I was right"
+        assert ada.answers[0].correctness == 1
+    asyncio.run(run())
+
+
+def test_replays_never_take_the_place_of_games(tmp_path, monkeypatch):
+    monkeypatch.setattr("app.rooms.MAX_REPLAYS", 2)
+    monkeypatch.setattr("app.rooms.MAX_ROOMS", 1)
+
+    async def run():
+        rooms = Rooms(Brain([]), TimingStore(str(tmp_path / "t.db")))
+        busy, left = rooms.create_replay([make()]), rooms.create_replay([make()])
+        busy.active_at -= 100
+        busy.add_player("Ada", is_host=True).sockets.add(Socket())
+        game = rooms.create("race")  # replays do not count
+        newest = rooms.create_replay([make()])
+        assert set(rooms.rooms) == {busy.code, game.code, newest.code} and left.code not in rooms.rooms
+        newest.add_player("Bob", is_host=True).sockets.add(Socket())
+        with pytest.raises(GameError, match="full"):
+            rooms.create_replay([make()])
     asyncio.run(run())

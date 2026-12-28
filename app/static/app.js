@@ -111,6 +111,31 @@ const store = {
   },
 };
 
+// Every finished test, so that the player can solve it again. Only this browser has them: the
+// server forgets a room after a few hours. `missed` holds the questions without a right answer in
+// the last try, and `replay` the try that is running: { code, picks }, the picked questions.
+const MAX_TESTS = 50;
+const tests = {
+  all() {
+    try {
+      const saved = JSON.parse(localStorage.getItem("tests") ?? "[]");
+      return Array.isArray(saved) ? saved.filter((test) => test?.questions?.length && Array.isArray(test.missed)) : [];
+    } catch { return []; }
+  },
+  // Newest first. When the storage is full, the oldest tests go. False if nothing could be saved.
+  write(list) {
+    for (let kept = list.slice(0, MAX_TESTS); ; kept = kept.slice(0, -1)) {
+      try { return localStorage.setItem("tests", JSON.stringify(kept)), kept.length > 0 || !list.length; } catch {
+        if (!kept.length) return false;
+      }
+    }
+  },
+  change(id, changes) {
+    return this.write(this.all().map((test) => (test.id === id ? { ...test, ...changes } : test)));
+  },
+  remove(id) { this.write(this.all().filter((test) => test.id !== id)); },
+};
+
 async function request(path, options) {
   let response;
   try {
@@ -145,8 +170,95 @@ function home(tab = "create", code = "") {
     el("div", { className: "hero" }, el("h1", {}, "Your past exams, played against your friends"), mascot("happy")),
     el("p", {}, "Upload past exams and slides, up to 30 PDFs. Everybody gets the same new questions at the same time."),
     config.demo && el("p", { className: "warning" }, el("strong", {}, "Demo mode, no AI. "), "Questions only ask about definitions in your PDFs. For real exam questions, set an AI key as the README explains."),
-    el("div", { className: "tabs" }, tabButton("create", "Create a room"), tabButton("join", "Join a room")),
-    tab === "create" ? createForm() : joinForm(code));
+    el("div", { className: "tabs" }, tabButton("create", "Create a room"), tabButton("join", "Join a room"), tabButton("tests", "My tests")),
+    tab === "create" ? createForm() : tab === "join" ? joinForm(code) : testList());
+}
+
+// Back to the start page without loading it again, so everything about the old room is dropped.
+function leave(tab) {
+  clearInterval(clockTimer);
+  const old = socket;
+  session = socket = state = deck = null;
+  old?.close();
+  history.replaceState(null, "", "/");
+  tell("");
+  home(tab);
+}
+
+// --- my tests ------------------------------------------------------------------
+
+function testList() {
+  const saved = tests.all();
+  if (!saved.length) return el("p", { className: "box" }, "No tests yet. When you finish a game, alone or with friends, its questions appear here and you can solve them again.");
+  return [
+    el("p", {}, "Solve your finished tests again, alone and as often as you like."),
+    el("div", { className: "tests" }, saved.map(testCard)),
+    el("p", { className: "soft", style: "margin-top:20px" }, `Your last ${MAX_TESTS} tests are kept in this browser only. Clearing the browser data deletes them.`)];
+}
+
+function testCard(test) {
+  const { questions, missed } = test;
+  const files = [...new Set(questions.map((q) => q.source_file).filter(Boolean))];
+  const again = (text, picks, className = "") =>
+    el("button", { className, onclick: (event) => solveAgain(event.target, test, picks) }, text);
+  return el("section", { className: "test box" },
+    el("h2", {}, files.length ? `${files[0]}${files.length > 1 ? ` and ${files.length - 1} more` : ""}` : "Test"),
+    el("p", { className: "soft" }, [new Date(test.saved).toLocaleDateString("en-GB", { dateStyle: "medium" }),
+      test.mode === "race" ? "With friends" : "Alone", test.name].join(" · ")),
+    el("p", {}, el("strong", {}, `${questions.length - missed.length} of ${questions.length} right`), " in your last try"),
+    el("div", { className: "row" },
+      again("Solve again", questions.map((_, index) => index), "main"),
+      missed.length > 0 && missed.length < questions.length && again(`Only the ${missed.length} missed`, missed),
+      el("button", { onclick: ({ target }) => {
+        if (target.dataset.sure) return tests.remove(test.id), home("tests"), screen.focus({ preventScroll: true });
+        target.dataset.sure = "yes";
+        target.textContent = "Really delete?";
+      } }, "Delete")));
+}
+
+async function solveAgain(button, test, picks) {
+  button.disabled = true;
+  try {
+    const joined = await (await request("/api/replays", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ name: test.name, questions: picks.map((index) => test.questions[index]) }),
+    })).json();
+    tests.change(test.id, { replay: { code: joined.code, picks } });
+    store.add({ ...joined, name: test.name });
+    history.replaceState(null, "", `/#${joined.code}`);
+    connect(joined);
+  } catch (error) {
+    tell(error.message);
+    button.disabled = false;
+  }
+}
+
+// Runs when a game is over, and again after a reload, so the same result may come twice.
+let kept = ""; // the seat whose test is already saved
+async function keepTest() {
+  if (kept === session.token) return;
+  kept = session.token;
+  const { code, mode, replay, you, players } = state;
+  // A finished try has nothing to come back for.
+  if (replay) store.write(store.seats().filter((seat) => seat.token !== session.token));
+  try {
+    const { questions, missed } = await (await requestResult("test.json")).json();
+    const old = tests.all().find((test) => (replay ? test.replay?.code === code : test.id === `${code}-${you.id}`));
+    if (replay) {
+      if (!old) return; // deleted, or solved once more in another tab
+      const { picks } = old.replay;
+      const wrong = new Set([...old.missed.filter((index) => !picks.includes(index)), ...missed.map((index) => picks[index])]);
+      tests.change(old.id, { missed: [...wrong].sort((a, b) => a - b) });
+    } else if (!old) {
+      const { name } = players.find((player) => player.id === you.id);
+      if (!tests.write([{ id: `${code}-${you.id}`, saved: Date.now(), name, mode, questions, missed }, ...tests.all()]))
+        tell("This browser does not allow saving, so the test is not in My tests.");
+    }
+  } catch (error) {
+    kept = ""; // the next update tries again
+    tell(error.message);
+  }
 }
 
 function field(id, text, input, hint) {
@@ -384,7 +496,7 @@ function lobby() {
 
 function failed() {
   show("failed", el("div", { className: "center" }, mascot("oops"), el("h1", { className: "sticker" }, "That did not work")), el("p", { className: "box" }, state.error),
-    el("button", { className: "main", onclick: () => { store.forget(session); session = socket = null; history.replaceState(null, "", "/"); home(); } }, "Start again"));
+    el("button", { className: "main", onclick: () => { store.forget(session); leave(); } }, "Start again"));
 }
 
 // The kinds of questions, in the order of the boxes when a room is created.
@@ -685,17 +797,21 @@ function finished() {
            el("button", { className: "main", onclick: downloadCards }, "Download study cards"),
            el("button", { onclick: downloadAnki }, "Download for Anki")),
          el("p", { className: "soft", style: "margin-top:12px" }, "The Anki file (.apkg) only opens if the Anki app is installed.")]
-      : el("p", {}, "You missed nothing."));
+      : el("p", {}, "You missed nothing."),
+    el("h2", {}, "Solve it again"),
+    el("p", {}, "This test is in My tests on the start page."),
+    el("button", { onclick: () => leave("tests") }, "Go to My tests"));
+  keepTest();
 }
 
-const requestMissed = (type) => request(`/api/rooms/${state.code}/missed.${type}`, { headers: { "X-Player-Token": session.token } });
+const requestResult = (file) => request(`/api/rooms/${state.code}/${file}`, { headers: { "X-Player-Token": session.token } });
 
 // Made once and kept, so that a turned card stays turned when another player leaves.
 let deck = null;
 function missedDeck() {
   if (deck) return deck;
   deck = el("div", { className: "deck", role: "group", "aria-label": "Your missed questions" });
-  requestMissed("json").then((response) => response.json()).then((questions) => {
+  requestResult("missed.json").then((response) => response.json()).then((questions) => {
     deck.append(...questions.map((q, index) => flipCard(q, `${index + 1} of ${questions.length}`)));
     renderMathInElement(deck, MATH);
     kodza("init", deck);
@@ -724,7 +840,7 @@ function flipCard(q, position) {
 
 async function download(type, toBlob) {
   try {
-    const response = await requestMissed(type);
+    const response = await requestResult(`missed.${type}`);
     const [blob, extension] = await toBlob(response);
     const url = URL.createObjectURL(blob);
     el("a", { href: url, download: `slide-showdown-${state.code}.${extension}` }).click();

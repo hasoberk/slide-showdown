@@ -68,8 +68,10 @@ form { display: grid; gap: 20px; }
 .pair { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 220px), 1fr)); gap: 20px; }
 .seats { display: grid; gap: 12px; margin-bottom: 28px; }
 .seats h2 { margin: 0; }
-.tabs { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 12px; margin: 24px 0 18px; }
+.tabs { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 12px; margin: 24px 0 18px; }
 .tabs button { padding-inline: 8px; }
+.tests { display: grid; gap: 20px; }
+.test h2 { margin: 0 0 4px; overflow-wrap: anywhere; }
 .tabs button[aria-pressed=true] { background: var(--yellow); transform: translate(3px, 3px); box-shadow: none; }
 
 .kodza-upload { --kz-upload-line: var(--ink); --kz-upload-soft: light-dark(#fff3a3, #3a3f55); }

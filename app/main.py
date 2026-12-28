@@ -7,13 +7,14 @@ from typing import Annotated, Literal
 from urllib.parse import unquote
 
 from fastapi import FastAPI, File, Form, Header, HTTPException, Request, UploadFile, WebSocket
+from fastapi.exceptions import RequestValidationError
 from fastapi.responses import FileResponse, JSONResponse, Response
 from fastapi.staticfiles import StaticFiles
-from pydantic import BaseModel
+from pydantic import BaseModel, Field
 from starlette.websockets import WebSocketDisconnect
 
 from .anki import build_deck
-from .brain import Brain, LLMBrain
+from .brain import Brain, LLMBrain, solved
 from .config import Settings, load_settings
 from .demo import DemoBrain
 from .llm import LLMClient
@@ -26,6 +27,7 @@ STATIC = Path(__file__).parent / "static"
 MAX_FILES = 30
 MAX_UPLOAD = 200 * 1024 * 1024
 MAX_JOIN = 4 * 1024  # a request to join holds only a name
+MAX_REPLAY = 1024 * 1024  # 20 long questions
 MAX_MESSAGE = 20_000
 # What a study card shows. The page builds the cards from this.
 CARD_FIELDS = {"kind", "prompt", "options", "items", "correct", "model_answer", "explanation", "basis",
@@ -47,6 +49,13 @@ CACHE_HEADERS = {"Cache-Control": "no-cache"}
 
 class JoinRequest(BaseModel):
     name: str
+
+
+class ReplayRequest(BaseModel):
+    """A test that the browser kept. It can hold anything, so every question is checked again."""
+
+    name: str
+    questions: list[Question] = Field(min_length=1, max_length=20)
 
 
 def create_app(settings: Settings | None = None, brain: Brain | None = None) -> FastAPI:
@@ -76,19 +85,20 @@ def create_app(settings: Settings | None = None, brain: Brain | None = None) -> 
     async def guard(request: Request, call_next):
         if request.method == "POST":
             # Checked before the body is read, otherwise a huge upload fills the disk or the memory
-            # first. Everything that is not a join counts as creating a room, so an odd path cannot
-            # slip past the passcode.
+            # first. Everything that is not a join or a replay counts as creating a room, so an odd
+            # path cannot slip past the passcode.
             joining = request.scope["path"].startswith("/api/rooms/")
+            replaying = request.scope["path"] == "/api/replays"
             length = request.headers.get("content-length", "")
             if not length.isdigit():
                 return JSONResponse({"detail": "Content-Length is required."}, 411)
-            if joining and int(length) > MAX_JOIN:
+            if (joining and int(length) > MAX_JOIN) or (replaying and int(length) > MAX_REPLAY):
                 return JSONResponse({"detail": "This request is too large."}, 413)
             if int(length) > MAX_UPLOAD:
                 return JSONResponse({"detail": f"The files are larger than {MAX_UPLOAD // 1024**2} MB together."}, 413)
             # Percent-encoded by the page, because headers cannot hold every letter.
             passcode = unquote(request.headers.get("x-host-passcode", ""))
-            if not joining and settings.host_passcode and not secrets.compare_digest(
+            if not joining and not replaying and settings.host_passcode and not secrets.compare_digest(
                 passcode.encode(), settings.host_passcode.encode()
             ):
                 await asyncio.sleep(1)  # slows down guessing
@@ -100,6 +110,11 @@ def create_app(settings: Settings | None = None, brain: Brain | None = None) -> 
     @app.exception_handler(GameError)
     async def game_error(_: Request, error: GameError):
         return JSONResponse({"detail": str(error)}, 400)
+
+    @app.exception_handler(RequestValidationError)
+    async def invalid_request(_: Request, error: RequestValidationError):
+        # The default reply repeats the input, and a broken character in it cannot be sent back.
+        return JSONResponse({"detail": "Please check the form."}, 422)
 
     def find_room(code: str) -> Room:
         room = rooms.get(code)
@@ -160,24 +175,43 @@ def create_app(settings: Settings | None = None, brain: Brain | None = None) -> 
         await room.broadcast()
         return {"code": room.code, "token": player.token}
 
-    def find_missed(code: str, token: str) -> tuple[Room, list[Question]]:
+    @app.post("/api/replays")
+    async def replay_test(body: ReplayRequest):
+        room = rooms.create_replay(body.questions)
+        try:
+            player = room.add_player(body.name, is_host=True)
+        except GameError:
+            del rooms.rooms[room.code]
+            raise
+        return {"code": room.code, "token": player.token}
+
+    def find_finished(code: str, token: str) -> tuple[Room, Player]:
         room = find_room(code)
         player = room.by_token(token)
         if not player:
             raise HTTPException(403, "You are not in this room.")
         if room.state != "finished":
             raise HTTPException(409, "The game is not over yet.")
-        return room, room.missed(player)
+        return room, player
+
+    @app.get("/api/rooms/{code}/test.json")
+    async def whole_test(code: str, x_player_token: Annotated[str, Header()]):
+        """What the browser keeps, so that the player can solve the test again later."""
+        room, player = find_finished(code, x_player_token)
+        return {
+            "questions": [solved(q).model_dump() for q in room.questions],
+            "missed": room.missed_indexes(player),
+        }
 
     @app.get("/api/rooms/{code}/missed.json")
     async def missed_questions(code: str, x_player_token: Annotated[str, Header()]):
-        _, questions = find_missed(code, x_player_token)
-        return [q.model_dump(include=CARD_FIELDS) for q in questions]
+        room, player = find_finished(code, x_player_token)
+        return [q.model_dump(include=CARD_FIELDS) for q in room.missed(player)]
 
     @app.get("/api/rooms/{code}/missed.apkg")
     async def missed_cards(code: str, x_player_token: Annotated[str, Header()]):
-        room, questions = find_missed(code, x_player_token)
-        deck = await asyncio.to_thread(build_deck, f"Slide Showdown {room.code}", questions)
+        room, player = find_finished(code, x_player_token)
+        deck = await asyncio.to_thread(build_deck, f"Slide Showdown {room.code}", room.missed(player))
         return Response(
             deck, media_type="application/octet-stream",
             headers={"Content-Disposition": f'attachment; filename="slide-showdown-{room.code}.apkg"'},
