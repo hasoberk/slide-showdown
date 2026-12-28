@@ -25,6 +25,12 @@ def make(kind="single", **changes):
     }
     if kind == "open":
         data["rubric"] = ["last in", "first out"]
+    elif kind == "short":
+        data["accepted"] = ["stack"]
+    elif kind == "number":
+        data["number"] = 75
+    elif kind == "truefalse":
+        data |= {"options": ["True", "False"], "correct": [1]}
     else:
         data |= {"options": ["a", "b", "c", "d"], "correct": [0] if kind == "single" else [0, 1]}
     return Question(**(data | changes))

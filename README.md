@@ -4,14 +4,14 @@ Slide Showdown turns past exams and lecture slides into a live multiplayer quiz.
 your PDFs, share a room link, and compete with your friends on new questions written in
 the style of your own exam.
 
-- **Three question types:** one answer, several answers, and written answers
+- **Six question types:** one answer, several answers, true or false, short answers, numbers, and written answers. Pick one, several or all of them for each room
 - **A time limit per question:** the AI estimates it, real games correct it
-- **Fair points:** being right gives up to 1000 points, speed at most 200 more, and written answers get no speed bonus
+- **Fair points:** being right gives up to 1000 points, speed at most 200 more, and typed answers get no speed bonus
 - **Questions worth asking:** a second AI pass solves each question and drops trivia and wrong answers
 - **Learning from mistakes:** after a wrong answer, the page explains the right one from the slide it comes from
 - **Sources:** every answer shows the PDF page it comes from, or says that the AI wrote it
 - **Up to 30 PDFs**, with questions in English or in the language of the PDFs
-- **Appeals:** if a written answer was graded wrongly, the other players can overrule the AI
+- **Appeals:** if a written or short answer was graded wrongly, the other players can overrule the result
 - **Solo mode**, and your missed questions as study cards: one file that opens in any browser, or an Anki deck
 
 ## Try it
@@ -56,6 +56,7 @@ PDF → pdf.py (text per page) → brain.py (LLM writes questions)
 |---|---|
 | `app/rooms.py` | Game state, timers, appeals, and what each player may see |
 | `app/brain.py` | Prompts, page selection, checks on what the LLM returns |
+| `app/answers.py` | Compares short answers and numbers with the right one, without an AI |
 | `app/demo.py` | Questions without an AI |
 | `app/llm.py` | OpenAI, Anthropic and Gemini behind one function |
 | `app/scoring.py`, `app/timing.py` | Points and time limits |

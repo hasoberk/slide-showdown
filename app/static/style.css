@@ -121,6 +121,22 @@ main .kodza-choice-cards__title { flex: 1; padding: 12px 14px; font-size: 18px; 
 main .kodza-choice-cards__mark { top: calc(50% - 13px); right: 16px; width: 26px; height: 26px; }
 main .kodza-choice-cards__svg:not(#_) { width: 26px; height: 26px; }
 
+/* The question types when a room is created: small cards, "All types" across both. */
+main .types { --kz-choice-cards-min: 125px; --kz-choice-cards-gap: 12px; }
+@media (min-width: 600px) { main .types .kodza-choice-cards__list { grid-template-columns: repeat(3, minmax(0, 1fr)); } }
+main .types .kodza-choice-cards__card:not(#_) { min-height: 56px; padding-right: 42px; box-shadow: 3px 3px 0 var(--black); }
+main .types .kodza-choice-cards__card:first-child:not(#_) { grid-column: 1 / -1; }
+main .types .kodza-choice-cards__card:has(:disabled):not(#_) { opacity: .6; }
+main .types .kodza-choice-cards__title { padding: 8px 0 8px 10px; font-size: 16px; line-height: 1.25; }
+main .types .kodza-choice-cards__mark { right: 10px; }
+main .types .note { display: block; margin-top: 2px; font-size: 14px; font-weight: 400; }
+main .types :indeterminate ~ .kodza-choice-cards__mark::after { content: ""; position: absolute; inset: 11px 6px; background: var(--ink); }
+
+/* A typed answer in one line, with its unit. */
+.line { display: flex; align-items: center; gap: 12px; }
+.line input { flex: 1; font-size: 20px; }
+.unit { flex: none; max-width: 40%; font-size: 20px; font-weight: 900; overflow-wrap: anywhere; }
+
 /* The same options in the answer. */
 .choices { display: grid; gap: 15px; }
 .choice { --tone: var(--grey); display: flex; align-items: center; min-height: 64px; border: var(--line); border-radius: 10px; background: var(--paper); font-weight: 500; overflow-wrap: anywhere; }
