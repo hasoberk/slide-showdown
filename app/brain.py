@@ -1,8 +1,10 @@
 """Writes questions with an LLM, has them reviewed, and grades open answers."""
 
+import asyncio
 import json
 import logging
 import random
+import time
 from collections import Counter
 from collections.abc import Collection
 from itertools import zip_longest
@@ -19,6 +21,13 @@ log = logging.getLogger(__name__)
 MAX_CHARS = 160_000
 MAX_PAGE_CHARS = 6_000
 WRITING_ROUNDS = 3
+# One long reply is slow because the AI writes it word by word. Several short ones at the same time
+# are not. More groups would send the exam pages more often and run into rate limits.
+MAX_GROUPS = 4
+GROUP_QUESTIONS = 4  # fewer per reply save little time
+GROUP_CHARS = 2_000  # a group with less material would write trivia
+SHARED_EXAM_CHARS = 20_000  # what every group may see of the exams, to copy their style
+SIMILAR = 0.6
 # Thousands of tokens arrive as one reply, which takes minutes. Grading keeps the shorter default,
 # because players are waiting for it.
 LONG_REPLY_TIMEOUT = 600
@@ -163,6 +172,49 @@ def select_pages(pages: list[Page], budget: int = MAX_CHARS) -> list[Page]:
     return sorted(chosen, key=lambda page: (not page.is_exam, page.file, page.number))
 
 
+def split_pages(pages: list[Page], most: int) -> list[list[Page]]:
+    """Deals the pages to at most `most` groups that write questions at the same time.
+
+    Every group gets its own part of the notes, so that the groups ask about different topics,
+    and as much of the exams as is affordable. Without notes the exams are divided instead.
+    """
+    exams = [page for page in pages if page.is_exam]
+    notes = [page for page in pages if not page.is_exam]
+    material, shared = (notes, exams) if notes else (exams, [])
+    size = sum(len(page.text) for page in material)
+    count = max(1, min(most, len(material), size // GROUP_CHARS))
+    if count == 1:
+        return [pages]
+    groups: list[list[Page]] = [[] for _ in range(count)]
+    used = 0
+    for page in material:  # neighbours stay together, because a topic often runs over several slides
+        groups[used * count // size].append(page)
+        used += len(page.text)
+    groups = [group for group in groups if group]  # one long page can fill the share of two groups
+    return [exam_share(shared, index, len(groups)) + group for index, group in enumerate(groups)]
+
+
+def exam_share(exams: list[Page], index: int, count: int) -> list[Page]:
+    """The exam pages for one group. Long exams are divided, starting at a different page each time."""
+    limit = max(SHARED_EXAM_CHARS, sum(len(page.text) for page in exams) // count)
+    start = index * len(exams) // count
+    chosen, used = set(), 0
+    for number in [*range(start, len(exams)), *range(start)]:
+        if used + len(exams[number].text) <= limit:
+            chosen.add(number)
+            used += len(exams[number].text)
+    return [page for number, page in enumerate(exams) if number in chosen]
+
+
+def similar(one: Question, other: Question) -> bool:
+    """Two groups cannot see each other's questions, so both may ask the same thing.
+
+    The answers count too: "What is a stack?" and "What is a queue?" are different questions.
+    """
+    a, b = (set(words(f"{q.prompt} {q.model_answer}")) for q in (one, other))
+    return len(a & b) >= SIMILAR * len(a | b)
+
+
 def pages_as_text(pages: list[Page]) -> str:
     return "\n\n".join(
         f"=== {'EXAM' if page.is_exam else 'NOTES'} | file: {page.file} | page: {page.number} ===\n"
@@ -181,48 +233,84 @@ class LLMBrain:
     async def write_questions(self, pages, count, language, kinds=KINDS):
         questions: list[Question] = []
         rejected: list[str] = []
-        target = "English" if language == "en" else "the language of the pages"
         most = count * 2 + 2  # how many questions fit into one reply, lowered when they do not
         cut_off = None
         # Later rounds only fill the gaps that rejected questions left.
-        for _ in range(WRITING_ROUNDS):
+        for number in range(1, WRITING_ROUNDS + 1):
             missing = count - len(questions)
             if missing <= 0:
                 break
+            started = time.monotonic()
+            total = missing + 2 + missing // 3
+            groups = split_pages(select_pages(pages), min(MAX_GROUPS, -(-total // GROUP_QUESTIONS)))
+            asked = min(-(-total // len(groups)), most)
             seen = json.dumps([q.prompt for q in questions] + rejected, ensure_ascii=False)
-            sent = select_pages(pages)
-            asked = min(missing + 2 + missing // 3, most)
-            try:
-                data = await self.client.json(
-                    WRITER,
-                    f"Write {asked} questions. "
-                    f"Allowed types: {', '.join(kind for kind in KINDS if kind in kinds)}.\n"
-                    f"Write everything except source_quote in {target}.\n"
-                    f"Already used or rejected, do not repeat: {seen}\n\n{pages_as_text(sent)}",
-                    timeout=LONG_REPLY_TIMEOUT,
-                )
-            except TruncatedError as error:
-                # The questions before the cut are fine. The next round writes the missing ones.
-                data = {"questions": complete_items(error.text, "questions")}
-                log.warning("The reply was cut off after %d of %d questions", len(data["questions"]), asked)
-                if not data["questions"]:
-                    cut_off, most = error, max(1, asked // 2)
-                    continue
-            except LLMError:
+            results = await asyncio.gather(
+                *(self._write_group(group, asked, language, kinds, seen, questions) for group in groups),
+                return_exceptions=True,
+            )
+            written = []
+            errors = []
+            for result in results:
+                if isinstance(result, LLMError):
+                    errors.append(result)
+                elif isinstance(result, BaseException):
+                    raise result
+                else:
+                    written.append(result)
+            cut_off = next((error for error in errors if isinstance(error, TruncatedError)), None)
+            if cut_off:
+                most = max(1, asked // 2)
+            elif not written:
                 if questions:
                     break  # a shorter game is better than none
-                raise
-            else:
-                cut_off = None
-            drafts = self._keep_valid(data.get("questions"), sent, questions, kinds)
-            good = await self._review(drafts, sent)
-            rejected += [q.prompt for q in drafts if q not in good]
-            questions += good
+                raise errors[0]
+            rejected += [prompt for _, refused in written for prompt in refused]
+            before = len(questions)
+            # The groups take turns, so that no part of the notes is left out when there are too many.
+            kept_by_group: list[list[Question]] = [[] for _ in written]
+            for turn in zip_longest(*(good for good, _ in written)):
+                for index, question in enumerate(turn):
+                    if question is None:
+                        continue
+                    others = [q for i, kept in enumerate(kept_by_group) if i != index for q in kept]
+                    if any(similar(question, other) for other in others):
+                        rejected.append(question.prompt)
+                        continue
+                    kept_by_group[index].append(question)
+                    questions.append(question)
+            log.info("Round %d: %d groups, %d questions asked for, %d good, %.1f s", number, len(groups),
+                     asked * len(groups), len(questions) - before, time.monotonic() - started)
         if not questions:
             if cut_off:
                 raise cut_off
             raise LLMError("No question from these files was good enough. Try other PDFs or more question types.")
         return questions[:count]
+
+    async def _write_group(self, pages, asked, language, kinds, seen, existing) -> tuple[list[Question], list[str]]:
+        """Writes and reviews questions about some of the pages: the good ones, and rejected prompts."""
+        target = "English" if language == "en" else "the language of the pages"
+        started = time.monotonic()
+        try:
+            data = await self.client.json(
+                WRITER,
+                f"Write {asked} questions. "
+                f"Allowed types: {', '.join(kind for kind in KINDS if kind in kinds)}.\n"
+                f"Write everything except source_quote in {target}.\n"
+                f"Already used or rejected, do not repeat: {seen}\n\n{pages_as_text(pages)}",
+                timeout=LONG_REPLY_TIMEOUT,
+            )
+        except TruncatedError as error:
+            # The questions before the cut are fine. The next round writes the missing ones.
+            data = {"questions": complete_items(error.text, "questions")}
+            log.warning("The reply was cut off after %d of %d questions", len(data["questions"]), asked)
+            if not data["questions"]:
+                raise
+        wrote = time.monotonic()
+        drafts = self._keep_valid(data.get("questions"), pages, existing, kinds)
+        good = await self._review(drafts, pages)
+        log.info("Group: writing took %.1f s, review %.1f s", wrote - started, time.monotonic() - wrote)
+        return good, [q.prompt for q in drafts if q not in good]
 
     async def _review(self, drafts: list[Question], pages: list[Page]) -> list[Question]:
         """A second look by the LLM: is it worth asking, and is the marked answer right?"""

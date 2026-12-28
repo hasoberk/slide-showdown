@@ -11,7 +11,7 @@ from conftest import make
 from pydantic import ValidationError
 
 from app.anki import build_deck
-from app.brain import LLMBrain, select_pages
+from app.brain import SHARED_EXAM_CHARS, LLMBrain, select_pages, similar, split_pages
 from app.config import Settings
 from app.demo import DemoBrain, find_definitions
 from app.grounding import quote_is_on_page
@@ -323,3 +323,93 @@ def test_demo_only_asks_about_definitions():
     assert len(questions) == 4 and all("____" not in q.prompt for q in questions)
     with pytest.raises(LLMError, match="AI key"):
         asyncio.run(DemoBrain().write_questions([page.model_copy(update={"text": "Hello there."})], 3, "pdf"))
+
+
+def long_pages(count, **changes):
+    return [Page(**({"file": "n.pdf", "number": n, "is_exam": False, "text": f"topic{n} " * 200} | changes))
+            for n in range(1, count + 1)]
+
+
+class GroupClient:
+    """Answers by content, because the groups' requests arrive mixed. Notes when requests overlap."""
+
+    def __init__(self, write, delay=0.0):
+        self.write, self.delay, self.sent, self.running, self.peak = write, delay, [], 0, 0
+
+    async def json(self, system, user, timeout=None):
+        self.running += 1
+        self.peak = max(self.peak, self.running)
+        await asyncio.sleep(self.delay)
+        self.running -= 1
+        if user.startswith("["):
+            return keep(*range(len(json.loads(user))))
+        self.sent.append(user)
+        reply = self.write(user, len(self.sent))
+        if isinstance(reply, Exception):
+            raise reply
+        return {"questions": reply}
+
+
+def own_questions(user, call):
+    asked = int(user.split()[1])
+    return [raw(prompt=f"call{call} item{i} alpha{call}{i}") for i in range(asked)]
+
+
+def test_groups_write_at_the_same_time_about_different_pages():
+    client = GroupClient(own_questions, delay=0.01)
+    pages = long_pages(12)
+    result = asyncio.run(LLMBrain(client).write_questions(pages, 8, "en"))
+    assert len(result) == 8
+    assert client.peak == len(client.sent) == 3
+    for page in pages:
+        assert sum(f"page: {page.number} ===" in sent for sent in client.sent) == 1
+    # Every part of the notes is in the game, although one question more than needed was written.
+    assert {q.prompt.split()[0] for q in result} == {"call1", "call2", "call3"}
+
+
+def test_the_same_question_from_two_groups_is_used_once():
+    def write(user, call):
+        same = raw(prompt=f"What is the average lookup time of a hash table{'?' * call}")
+        return [same, *own_questions(user, call)[1:]]
+
+    result = asyncio.run(LLMBrain(GroupClient(write)).write_questions(long_pages(12), 8, "en"))
+    assert len(result) == 8
+    assert sum("hash table" in q.prompt for q in result) == 1
+
+
+def test_questions_with_the_same_form_are_not_the_same():
+    stack = make(prompt="What is a stack?", model_answer="A structure where the last item in is the first out.")
+    queue = make(prompt="What is a queue?", model_answer="A structure where items leave in order of arrival.")
+    again = make(prompt="What is a stack in one sentence?", model_answer="A structure where the last in is first out.")
+    assert not similar(stack, queue)
+    assert similar(stack, again)
+
+
+def test_one_failed_group_does_not_stop_the_game():
+    client = GroupClient(lambda user, call: LLMError("down") if call == 2 else own_questions(user, call))
+    assert len(asyncio.run(LLMBrain(client).write_questions(long_pages(12), 8, "en"))) == 8
+
+
+def test_the_error_is_shown_when_every_group_fails():
+    client = GroupClient(lambda user, call: LLMError("down"))
+    with pytest.raises(LLMError, match="down"):
+        asyncio.run(LLMBrain(client).write_questions(long_pages(12), 8, "en"))
+    assert len(client.sent) == 3
+
+
+def test_every_group_sees_short_exams_and_a_part_of_long_ones():
+    notes = long_pages(12)
+    short = long_pages(2, file="e.pdf", is_exam=True)
+    for group in split_pages(short + notes, 3):
+        assert [p for p in group if p.is_exam] == short
+    long = long_pages(60, file="e.pdf", is_exam=True, text="exam " * 400)
+    groups = split_pages(long + notes, 3)
+    shares = [[p.number for p in group if p.is_exam] for group in groups]
+    assert {n for share in shares for n in share} == set(range(1, 61))
+    assert all(len(share) * 2000 <= max(SHARED_EXAM_CHARS, 40_000) for share in shares)
+
+
+def test_little_material_is_not_divided(pages):
+    assert split_pages(pages, 4) == [pages]
+    exams = long_pages(8, is_exam=True)
+    assert [p for group in split_pages(exams, 4) for p in group] == exams

@@ -28,7 +28,9 @@ Last updated: 28 December 2026
 - [x] A comic look for every screen, with a mascot, a dark theme, and the slide explanation right
   below the result, so that a phone shows it first
 - [x] My tests: finished games stay in the browser, to be solved again completely or only the missed questions
-- [x] 188 automated tests, and two games played in Chrome
+- [x] Up to four groups of questions are written and reviewed at the same time, each about its own part
+  of the notes, and the log shows how long reading, writing and reviewing took
+- [x] 195 automated tests, and two games played in Chrome
 
 ## First: fixes from the code review
 
@@ -58,7 +60,9 @@ Each fix needs a test that fails without it. Items 1 to 4 must be done before th
    about 160,000 characters, chosen again every time. In `app/brain.py`, select the pages once and
    put them before the text that changes. Anthropic may also need a cache marker in `app/llm.py`.
    Do this before the real AI trial, and measure the saving there.
-   *Done when* all rounds of one room start with the same text.
+   Since the questions are written in groups, each group gets other pages, so a cache can only help
+   from the second round on. Check in the log how often there is one before starting this.
+   *Done when* all rounds of one group start with the same text.
 6. [ ] **Compress the page.** Its scripts and styles are 329 KB and would be 91 KB with gzip.
    Add `GZipMiddleware` in `app/main.py`.
    *Done when* `katex.min.js` arrives compressed and the game still works in a browser.
@@ -104,6 +108,11 @@ In this order. The release is ready when all of them are done.
 ## Not verified yet
 
 - Requests to the real OpenAI, Anthropic and Gemini services: the tests use simulated replies
+- How much faster writing in groups is with a real AI. In a simulation with made-up response times,
+  8 questions took 58 instead of 133 seconds and 20 questions 101 instead of 288. The groups sent 5 to
+  58 % more text to the AI there, because each of them needs the exam pages
+- Whether two groups ask the same thing in different words: only questions with mostly the same
+  words are noticed
 - How often a 20-question game hits the length limit. The estimate is 11,000 to 17,000 tokens
   for the questions alone, and Anthropic replies are limited to 16,000 including thinking
 - How well a real AI writes the five newer question types, and whether its list of accepted
@@ -131,6 +140,7 @@ In this order. The release is ready when all of them are done.
 | Matching uses the drop-down list of the browser, and ordering uses buttons instead of dragging | Both work with a finger, a mouse, a keyboard and a screen reader. A drop-down list cannot draw formulas, so formulas go on the left side |
 | `1,234` counts as 1234 and as 1.234 | Countries write numbers differently, and a right result must not fail because of it |
 | Labelling a picture, drawing, speaking and file uploads are no question types | Only the text of the PDFs is read, and the others do not fit a live quiz |
+| At most four groups write at the same time, and little material is not divided | More groups send the exams more often and run into rate limits, and a group with few slides would write trivia |
 | Anthropic replies stay at 16,000 tokens | A longer reply without streaming can lose its connection. If cut-off replies are common in the real trial, add streaming and raise the limit |
 | Study cards are an HTML file without scripts, not a PDF or a picture | It opens with a double click, hides the answers, and shows formulas and every alphabet without extra fonts or libraries |
 | Six Kodza components (file upload, choice cards, annotated text, number stepper, flip card, timeline) are copied into `app/static/vendor/kodza` unchanged, and `style.css` gives them the comic look | They are plain HTML, CSS and JavaScript. Their license allows use inside an app but not passing the parts on by themselves. It does not mention public repositories, so ask Kodza if that must be certain |

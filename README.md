@@ -47,7 +47,7 @@ so a restart ends running games.
 ## How it works
 
 ```
-PDF → pdf.py (text per page) → brain.py (LLM writes questions)
+PDF → pdf.py (text per page) → brain.py (LLM writes questions, up to four groups at once)
     → grounding.py (is the quoted source really on that page?)
     → brain.py (LLM reviews: worth asking? answer right?)
     → rooms.py (question → grading → reveal, over WebSocket)
