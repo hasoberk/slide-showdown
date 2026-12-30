@@ -1,8 +1,9 @@
+const REPOSITORY = "https://github.com/hasoberk/slide-showdown";
 const screen = document.getElementById("screen");
 const roomLabel = document.getElementById("room-label");
 const notice = document.getElementById("notice");
 
-let config = { needs_passcode: false, demo: false };
+let config = { needs_passcode: false, demo: false }; // and sample: true in the live demo, see demo/server.js
 let session = null; // { code, token }
 let socket = null;
 let state = null;
@@ -160,6 +161,7 @@ const send = (message) => {
 
 function home(tab = "create", code = "") {
   roomLabel.textContent = "";
+  if (config.sample && tab === "join") tab = "create"; // the live demo has no rooms to join
   const tabButton = (name, text) =>
     el("button", { type: "button", "aria-pressed": String(tab === name), onclick: () => home(name) }, text);
   const seats = store.seats().filter((seat) => !code || seat.code === code);
@@ -168,10 +170,12 @@ function home(tab = "create", code = "") {
       el("h2", {}, "You are already in a game"),
       seats.map((seat) => el("button", { type: "button", className: "main", onclick: () => comeBack(seat) }, `Go back to room ${seat.code} as ${seat.name}`))),
     el("div", { className: "hero" }, el("h1", {}, "Your past exams, played against your friends"), mascot("happy")),
-    el("p", {}, "Upload past exams and slides, up to 30 PDFs. Everybody gets the same new questions at the same time."),
-    config.demo && el("p", { className: "warning" }, el("strong", {}, "Demo mode, no AI. "), "Questions only ask about definitions in your PDFs. For real exam questions, set an AI key as the README explains."),
-    el("div", { className: "tabs" }, tabButton("create", "Create a room"), tabButton("join", "Join a room"), tabButton("tests", "My tests")),
-    tab === "create" ? createForm() : tab === "join" ? joinForm(code) : testList());
+    el("p", {}, config.sample ? "Slide Showdown turns past exams and lecture slides into a live quiz with friends."
+      : "Upload past exams and slides, up to 30 PDFs. Everybody gets the same new questions at the same time."),
+    config.sample ? el("p", { className: "warning" }, el("strong", {}, "Live demo. "), "It runs in your browser, for one player and with prepared questions. The full app writes new ones from your PDFs with AI, for up to 12 players. ", el("a", { href: REPOSITORY }, "See how it works on GitHub"))
+    : config.demo && el("p", { className: "warning" }, el("strong", {}, "Demo mode, no AI. "), "Questions only ask about definitions in your PDFs. For real exam questions, set an AI key as the README explains."),
+    el("div", { className: "tabs" }, tabButton("create", config.sample ? "Sample quiz" : "Create a room"), !config.sample && tabButton("join", "Join a room"), tabButton("tests", "My tests")),
+    tab === "create" ? (config.sample ? sampleForm() : createForm()) : tab === "join" ? joinForm(code) : testList());
 }
 
 // Back to the start page without loading it again, so everything about the old room is dropped.
@@ -180,7 +184,7 @@ function leave(tab) {
   const old = socket;
   session = socket = state = deck = null;
   old?.close();
-  history.replaceState(null, "", "/");
+  history.replaceState(null, "", location.pathname);
   tell("");
   home(tab);
 }
@@ -226,7 +230,7 @@ async function solveAgain(button, test, picks) {
     })).json();
     tests.change(test.id, { replay: { code: joined.code, picks } });
     store.add({ ...joined, name: test.name });
-    history.replaceState(null, "", `/#${joined.code}`);
+    history.replaceState(null, "", `#${joined.code}`);
     connect(joined);
   } catch (error) {
     tell(error.message);
@@ -380,6 +384,14 @@ function createForm() {
     button);
 }
 
+// The live demo has nothing to fill in.
+function sampleForm() {
+  const button = el("button", { className: "main wide", style: "margin-top:0" }, "Play the sample quiz");
+  return el("form", { className: "box", onsubmit: (event) => submit(event, button, () => request("/api/rooms", { method: "POST" }), "Guest") },
+    el("p", { style: "margin:0" }, "Eight questions about algorithms, one of each type. It takes about five minutes."),
+    button);
+}
+
 function joinForm(code) {
   const button = el("button", { className: "main" }, "Join");
   return el("form", { className: "box", onsubmit: (event) => submit(event, button, (form) =>
@@ -393,15 +405,15 @@ function joinForm(code) {
     button);
 }
 
-async function submit(event, button, action) {
+async function submit(event, button, action, name = event.target.elements.name?.value.trim()) {
   event.preventDefault();
   const text = button.textContent;
   button.disabled = true;
   button.textContent = "Working, this can take a minute…";
   try {
     const joined = await (await action(event.target)).json();
-    store.add({ ...joined, name: event.target.elements.name.value.trim() });
-    history.replaceState(null, "", `/#${joined.code}`);
+    store.add({ ...joined, name });
+    history.replaceState(null, "", `#${joined.code}`);
     connect(joined);
   } catch (error) {
     tell(error.message);
@@ -414,7 +426,7 @@ async function submit(event, button, action) {
 
 function comeBack(seat) {
   store.useInTab(seat);
-  history.replaceState(null, "", `/#${seat.code}`);
+  history.replaceState(null, "", `#${seat.code}`);
   connect(seat);
 }
 
@@ -438,7 +450,7 @@ function connect(next) {
     if (code === 4004) {
       store.forget(session);
       session = null;
-      history.replaceState(null, "", "/");
+      history.replaceState(null, "", location.pathname);
       home("join");
       return tell("This room is gone.");
     }
@@ -795,12 +807,13 @@ function finished() {
          el("p", {}, `Keep your ${state.missed} missed ${state.missed === 1 ? "question" : "questions"} as a file. It opens in your browser, on a computer or a phone.`),
          el("div", { className: "row" },
            el("button", { className: "main", onclick: downloadCards }, "Download study cards"),
-           el("button", { onclick: downloadAnki }, "Download for Anki")),
-         el("p", { className: "soft", style: "margin-top:12px" }, "The Anki file (.apkg) only opens if the Anki app is installed.")]
+           !config.sample && el("button", { onclick: downloadAnki }, "Download for Anki")),
+         !config.sample && el("p", { className: "soft", style: "margin-top:12px" }, "The Anki file (.apkg) only opens if the Anki app is installed.")]
       : el("p", {}, "You missed nothing."),
     el("h2", {}, "Solve it again"),
     el("p", {}, "This test is in My tests on the start page."),
-    el("button", { onclick: () => leave("tests") }, "Go to My tests"));
+    el("button", { onclick: () => leave("tests") }, "Go to My tests"),
+    config.sample && [el("h2", {}, "Behind the demo"), el("p", {}, "The full app plays live with up to 12 people. ", el("a", { href: REPOSITORY }, "Read how it works on GitHub"))]);
   keepTest();
 }
 

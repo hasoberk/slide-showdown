@@ -1,0 +1,99 @@
+{
+  "pages": [
+    {"file": "sample-slides.pdf", "number": 2, "is_exam": false, "text": "Stacks and queues\nA stack returns the newest element first (last in, first out).\nA queue returns the oldest element first (first in, first out).\nUndo in an editor uses a stack. A printer uses a queue."},
+    {"file": "sample-slides.pdf", "number": 4, "is_exam": false, "text": "Binary search\nBinary search only works on sorted data. Every step compares the middle element and drops the half that cannot contain the target.\nAfter k steps, n / 2^k elements are left, so at most log2(n) + 1 comparisons are needed."},
+    {"file": "sample-slides.pdf", "number": 6, "is_exam": false, "text": "Hash tables\nA hash function turns a key into the index of a bucket. Two keys with the same index are a collision.\nLookup takes constant time on average, but linear time in the worst case, when all keys end up in one bucket."},
+    {"file": "sample-slides.pdf", "number": 7, "is_exam": false, "text": "Sorting\nMerge sort splits the list into halves, sorts each half and merges them. It always needs O(n log n) time.\nQuicksort needs O(n^2) time in the worst case. Insertion sort is fast on data that is almost sorted."},
+    {"file": "sample-slides.pdf", "number": 9, "is_exam": false, "text": "Graph search\nBreadth-first search visits a graph level by level and keeps the waiting nodes in a queue.\nIn a graph without weights it finds a path with the fewest edges.\nDepth-first search follows one path to its end before it goes back."},
+    {"file": "sample-slides.pdf", "number": 11, "is_exam": false, "text": "Dynamic programming\nDynamic programming helps when the same subproblems appear again and again. Each result is stored and reused instead of being computed again.\nThe naive recursion for Fibonacci numbers takes exponential time, with stored results it takes linear time."}
+  ],
+  "questions": [
+    {
+      "kind": "single",
+      "prompt": "An editor has to undo the last change first. Which data structure fits best?",
+      "options": ["A stack", "A queue", "A hash table", "A sorted list"],
+      "correct": [0],
+      "model_answer": "A stack, because it returns the newest element first.",
+      "explanation": "Every change is put on top of the stack. Undo takes the top one off, and that is always the most recent change.",
+      "option_notes": ["The newest change comes off first.", "A queue would undo the oldest change first.", "A hash table finds values by key and does not remember which one came last.", "Sorting changes by value says nothing about when they were made."],
+      "basis": "document", "source_file": "sample-slides.pdf", "source_page": 2,
+      "source_quote": "A stack returns the newest element first (last in, first out).",
+      "estimated_seconds": 30
+    },
+    {
+      "kind": "truefalse",
+      "prompt": "Looking up a key in a hash table takes constant time, even in the worst case.",
+      "options": ["True", "False"],
+      "correct": [1],
+      "model_answer": "False. Constant time is only the average.",
+      "explanation": "If all keys end up in the same bucket, the lookup has to go through them one by one. That takes linear time.",
+      "option_notes": ["This is only true on average.", "In the worst case all keys share one bucket."],
+      "basis": "document", "source_file": "sample-slides.pdf", "source_page": 6,
+      "source_quote": "Lookup takes constant time on average, but linear time in the worst case, when all keys end up in one bucket.",
+      "estimated_seconds": 25
+    },
+    {
+      "kind": "matching",
+      "prompt": "Match each algorithm with what is typical of it.",
+      "items": ["Binary search", "Breadth-first search", "Merge sort"],
+      "options": ["Drops half of the data in every step", "Keeps the waiting nodes in a queue", "Sorts two halves and joins them", "Follows one path to its end first"],
+      "model_answer": "Binary search halves the data, breadth-first search uses a queue, and merge sort joins two sorted halves.",
+      "explanation": "The option that is left over, following one path to its end first, describes depth-first search.",
+      "basis": "document", "source_file": "sample-slides.pdf", "source_page": 9,
+      "source_quote": "Breadth-first search visits a graph level by level and keeps the waiting nodes in a queue.",
+      "estimated_seconds": 60
+    },
+    {
+      "kind": "number",
+      "prompt": "A sorted list has 1024 elements. How many comparisons does binary search need at most?",
+      "number": 11, "tolerance": 0, "unit": "",
+      "model_answer": "11 comparisons, because $\\log_2(1024) + 1 = 10 + 1$.",
+      "explanation": "Halving 1024 ten times leaves one element, and that one still has to be compared with the target.",
+      "basis": "document", "source_file": "sample-slides.pdf", "source_page": 4,
+      "source_quote": "After k steps, n / 2^k elements are left, so at most log2(n) + 1 comparisons are needed.",
+      "estimated_seconds": 60
+    },
+    {
+      "kind": "multiple",
+      "prompt": "Which statements about sorting are right?",
+      "options": ["Merge sort always needs $O(n \\log n)$ time", "Quicksort needs $O(n^2)$ time in the worst case", "Merge sort needs $O(n^2)$ time in the worst case", "Insertion sort is slow on almost sorted data"],
+      "correct": [0, 1],
+      "model_answer": "Merge sort always needs $O(n \\log n)$ time, and quicksort can need $O(n^2)$.",
+      "explanation": "Merge sort splits the list in the same way whatever the data looks like. Quicksort depends on its pivots, and bad ones split off only one element at a time.",
+      "option_notes": ["The splitting does not depend on the data.", "This happens when every pivot is the smallest or the largest element.", "Its worst case is as fast as its best case.", "It is fast there, because every element only moves a little."],
+      "basis": "document", "source_file": "sample-slides.pdf", "source_page": 7,
+      "source_quote": "It always needs O(n log n) time. Quicksort needs O(n^2) time in the worst case. Insertion sort is fast on data that is almost sorted.",
+      "estimated_seconds": 60
+    },
+    {
+      "kind": "ordering",
+      "prompt": "Put the steps of a binary search in the right order.",
+      "options": ["Sort the data", "Look at the middle element", "Compare it with the target", "Drop the half that cannot contain the target", "Repeat with the half that is left"],
+      "model_answer": "Sort once, then look at the middle, compare, drop one half and repeat.",
+      "explanation": "Sorting comes first and only once. Without it, nobody could know which half to drop.",
+      "basis": "document", "source_file": "sample-slides.pdf", "source_page": 4,
+      "source_quote": "Binary search only works on sorted data. Every step compares the middle element and drops the half that cannot contain the target.",
+      "estimated_seconds": 60
+    },
+    {
+      "kind": "short",
+      "prompt": "Two different keys get the same index in a hash table. What is this called?",
+      "accepted": ["collision", "hash collision", "a collision", "collisions"],
+      "model_answer": "A collision.",
+      "explanation": "There are more possible keys than buckets, so collisions cannot be avoided completely. A table has to handle them, for example with a list in each bucket.",
+      "basis": "document", "source_file": "sample-slides.pdf", "source_page": 6,
+      "source_quote": "Two keys with the same index are a collision.",
+      "estimated_seconds": 30
+    },
+    {
+      "kind": "open",
+      "prompt": "Why does dynamic programming make the naive recursion for Fibonacci numbers so much faster?",
+      "rubric": ["The naive recursion solves the same subproblems again and again", "Each result is stored and reused", "The time drops from exponential to linear"],
+      "model_answer": "The naive recursion computes the same Fibonacci numbers many times. Dynamic programming stores each one and reuses it, so the time drops from exponential to linear.",
+      "explanation": "For the 40th number, the naive recursion makes hundreds of millions of calls. With stored results, about 40 additions are enough.",
+      "basis": "document", "source_file": "sample-slides.pdf", "source_page": 11,
+      "source_quote": "Dynamic programming helps when the same subproblems appear again and again. Each result is stored and reused instead of being computed again.",
+      "estimated_seconds": 120
+    }
+  ]
+}
