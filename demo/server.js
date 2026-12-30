@@ -14,14 +14,32 @@ const now = () => Date.now() / 1000;
 
 // --- the room --------------------------------------------------------------------
 
-// One room at a time. It is kept in the browser, so that a reload does not end the game.
+// The rooms are kept in the browser, so that a reload does not end a game and an older one can go
+// on. They live a little longer than the seats in app.js, which offer the way back to them.
+const ROOMS = "demo-rooms";
+const ROOM_LIFETIME = 4 * 60 * 60 * 1000;
 const saved = {
-  read() { try { return JSON.parse(localStorage.getItem("demo-room")); } catch { return null; } },
-  write(value) { try { localStorage.setItem("demo-room", JSON.stringify(value)); } catch { /* storage is blocked */ } },
+  all() { try { return JSON.parse(localStorage.getItem(ROOMS)) ?? {}; } catch { return {}; } },
+  read(code) { return this.all()[code]; },
+  write(value) {
+    value.saved = Date.now();
+    const rooms = Object.entries(this.all()).filter(([, room]) => Date.now() - room.saved < ROOM_LIFETIME);
+    try {
+      localStorage.setItem(ROOMS, JSON.stringify({ ...Object.fromEntries(rooms), [value.code]: value }));
+    } catch {
+      // Storage is full or blocked. An old copy would undo the game in this tab, so none is better.
+      try { localStorage.removeItem(ROOMS); } catch { /* blocked */ }
+    }
+  },
 };
-let room = saved.read();
+let room = null; // the one this tab plays
 let timer = 0;
 let socket = null;
+
+// Another tab may have played on in the same room, so read it again before changing it.
+function refresh() {
+  room = saved.read(room.code) ?? room;
+}
 
 // Like shuffled() in app/brain.py.
 function shuffled(question) {
@@ -64,11 +82,19 @@ function next(seen) {
   }
 }
 
+const secondsLeft = () => room.startedAt + question().time_limit + GRACE - now();
+
+function timeUp() {
+  refresh();
+  if (room.state === "question" && secondsLeft() <= 0) room.state = "reveal";
+  else watch(); // another tab is further, or the timer was early
+  update();
+}
+
 function watch() {
   clearTimeout(timer);
   if (room?.state !== "question") return;
-  const left = room.startedAt + question().time_limit + GRACE - now();
-  timer = setTimeout(() => { room.state = "reveal"; update(); }, Math.max(0, left * 1000));
+  timer = setTimeout(timeUp, Math.max(0, secondsLeft() * 1000));
 }
 
 // Returns a message when the answer cannot be used.
@@ -128,6 +154,14 @@ function update() {
   socket?.receive(view());
 }
 
+// Another tab saved a room. If it is this one, show where it is now.
+window.addEventListener("storage", ({ key }) => {
+  if (key !== ROOMS || !socket || saved.read(room.code)?.saved === room.saved) return;
+  refresh();
+  watch();
+  socket.receive(view());
+});
+
 // --- what app.js talks to ----------------------------------------------------------
 
 async function respond(path, options) {
@@ -139,11 +173,14 @@ async function respond(path, options) {
   throw new Error("The live demo cannot do this.");
 }
 
+// Not Response.json(): Safari only has it since version 17.
+const reply = (body, status = 200) => new Response(JSON.stringify(body), { status, headers: { "Content-Type": "application/json" } });
+
 window.fetch = async (path, options) => {
   try {
-    return Response.json(await respond(path, options));
+    return reply(await respond(path, options));
   } catch (error) {
-    return Response.json({ detail: error.message }, { status: 400 });
+    return reply({ detail: error.message }, 400);
   }
 };
 
@@ -163,15 +200,19 @@ window.WebSocket = class {
   send(data) {
     const message = JSON.parse(data);
     if (message.token) {
+      room = saved.read(this.code) ?? room;
       if (room?.token !== message.token || room.code !== this.code) return this.hangUp(4004); // "This room is gone."
       socket = this;
-      watch();
-    } else if (message.type === "next") next(message.index);
-    else if (message.type === "appeal") appeal();
-    else if (message.type === "answer") {
-      const problem = answer(message);
-      if (problem) return this.receive({ type: "error", message: problem });
+    } else {
+      refresh();
+      if (message.type === "next") next(message.index);
+      else if (message.type === "appeal") appeal();
+      else if (message.type === "answer") {
+        const problem = answer(message);
+        if (problem) return this.receive({ type: "error", message: problem });
+      }
     }
+    watch();
     update();
   }
 
