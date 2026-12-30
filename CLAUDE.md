@@ -30,6 +30,7 @@ node --check app/static/app.js                            # syntax check, if Nod
 - `app/answers.py`: compares short answers and numbers without an AI
 - `app/scoring.py`, `app/timing.py`: points and time limits
 - `app/static/`: the page
+- `demo/`: the live demo on GitHub Pages. `rules.js` repeats `scoring.py` and `answers.py`, change them together
 
 ## Rules that must not break
 

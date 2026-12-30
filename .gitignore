@@ -9,3 +9,4 @@ data/
 # Personal Claude Code settings
 .claude/settings.local.json
 CLAUDE.local.md
+_site/

@@ -1,6 +1,6 @@
 # Roadmap
 
-Last updated: 28 December 2026
+Last updated: 30 December 2026
 
 ## Done
 
@@ -30,7 +30,9 @@ Last updated: 28 December 2026
 - [x] My tests: finished games stay in the browser, to be solved again completely or only the missed questions
 - [x] Up to four groups of questions are written and reviewed at the same time, each about its own part
   of the notes, and the log shows how long reading, writing and reviewing took
-- [x] 195 automated tests, and two games played in Chrome
+- [x] A live demo on GitHub Pages: the same page, one player, prepared questions, no server
+- [x] A repository page with a recording, screenshots and the engineering highlights
+- [x] 199 automated tests, and two games played in Chrome
 
 ## First: fixes from the code review
 
@@ -94,7 +96,8 @@ In this order. The release is ready when all of them are done.
 4. [ ] **Put it online.** Build the Docker image, choose a host that supports WebSockets,
    and set the API key and a long `HOST_PASSCODE` as secrets.
 5. [ ] **Play one game with at least three friends** and fix what gets in their way.
-6. [ ] **Finish the repository page.** Add the description, two screenshots and a license.
+6. [ ] **Choose a license.** The description, the screenshots and the live demo are done. The Kodza
+   components keep their own license, so it cannot cover them.
 
 ## Later
 
@@ -118,6 +121,7 @@ In this order. The release is ready when all of them are done.
 - How well a real AI writes the five newer question types, and whether its list of accepted
   short answers is complete
 - The Docker image and public hosting
+- The live demo in Safari and Firefox: only tested in Chromium, on a computer and an emulated phone
 - Safari on iPhone. It may delete saved tests of a page that was not opened for a week
 - The comic look on real phones: only tested in Chromium with emulated phones
 - Opening the downloaded study cards on a real phone: only tested in Chromium
@@ -144,4 +148,6 @@ In this order. The release is ready when all of them are done.
 | Anthropic replies stay at 16,000 tokens | A longer reply without streaming can lose its connection. If cut-off replies are common in the real trial, add streaming and raise the limit |
 | Study cards are an HTML file without scripts, not a PDF or a picture | It opens with a double click, hides the answers, and shows formulas and every alphabet without extra fonts or libraries |
 | Six Kodza components (file upload, choice cards, annotated text, number stepper, flip card, timeline) are copied into `app/static/vendor/kodza` unchanged, and `style.css` gives them the comic look | They are plain HTML, CSS and JavaScript. Their license allows use inside an app but not passing the parts on by themselves. It does not mention public repositories, so ask Kodza if that must be certain |
+| The live demo uses the real page and replaces only the server, in `demo/server.js` | A copy of the page would soon look different from the app. The price: the grading rules exist twice, so a test compares them |
+| The live demo has prepared questions, and says so | GitHub Pages cannot run Python, and an API key in a public page would be stolen |
 | Plain JavaScript, no framework | Few screens, no build step, easy to read |
