@@ -1,5 +1,6 @@
 // The grading rules of the server, for the live demo that has no server. app/scoring.py and
 // app/answers.py are the originals: change both together. tests/test_demo.py compares them.
+// No lookbehind in the patterns: Safari before 16.4 would not load this file at all.
 
 const FULL_POINTS = 1000;
 const SPEED_BONUS = 200;
@@ -10,7 +11,7 @@ const TYPED = ["short", "number", "open"];
 
 export function simplified(answer) {
   let text = answer.toLowerCase().replaceAll("ß", "ss").normalize("NFKD").replaceAll("ı", "i").replace(/\p{Mn}/gu, "");
-  text = text.replace(/(?<=\p{L})[-‐‑–](?=\p{L})/gu, " ").split(/\s+/).filter(Boolean).join(" ");
+  text = text.replace(/(\p{L})[-‐‑–](?=\p{L})/gu, "$1 ").split(/\s+/).filter(Boolean).join(" ");
   text = text.replace(/^[ .;:,"“”«»`]+|[ .;:,"“”«»`]+$/g, "") || text;
   return text.replace(/^(?:the|an?)\s+(?=\S)/, "");
 }
@@ -38,7 +39,7 @@ function plain(text) {
 export function readNumber(answer, unit = "") {
   let text = answer.replace(/[−–]/g, "-").replaceAll("$", "").trim().replace(/\s+/g, " ");
   if (unit && text.endsWith(unit)) text = text.slice(0, -unit.length).trim();
-  text = text.replace(/(?<=\d)[ '’](?=\d{3}(?!\d))/g, "");
+  text = text.replace(/(\d)[ '’](?=\d{3}(?!\d))/g, "$1");
   if (/\d \d/.test(text)) return [];
   text = text.replaceAll(" ", "").toLowerCase().replace(/[x×·*]10\^([+-]?\d)/g, "e$1").replace(/^([+-]?)10\^([+-]?\d)/, "$11e$2");
   const slash = text.indexOf("/");

@@ -69,3 +69,98 @@ console.log(JSON.stringify({given}.map(([question, picked, text]) => {{
     assert not result.stderr
     for (question, picked, text), wanted, got in zip(cases, expected, json.loads(result.stdout), strict=True):
         assert got == wanted, (question.kind, picked, text)
+
+
+# Runs demo/server.js in Node. Every tab is a new copy of the module, all with the same storage.
+TABS = """
+import { readFileSync } from "node:fs";
+delete Response.json; // Safari before 17
+const stored = new Map();
+globalThis.localStorage = {
+  getItem: (key) => stored.get(key) ?? null, setItem: (key, value) => stored.set(key, value), removeItem: (key) => stored.delete(key),
+};
+const wait = (time) => new Promise((done) => setTimeout(done, time));
+let tabs = 0;
+async function openTab() {
+  const listeners = [];
+  globalThis.window = {
+    fetch: async (url) => new Response(readFileSync(url)),
+    addEventListener: (type, listener) => type === "storage" && listeners.push(listener),
+  };
+  await import(`SERVER?tab=${tabs++}`);
+  const { fetch, WebSocket } = window;
+  return {
+    post: async (path, body) => (await fetch(path, { method: "POST", body: JSON.stringify(body) })).json(),
+    get: async (path) => (await fetch(path)).json(),
+    storageChanged: () => listeners.forEach((listener) => listener({ key: "demo-rooms" })),
+    async join({ code, token }) {
+      const player = new WebSocket(`ws://demo/ws/${code}`);
+      const seen = { closed: 0, last: null, send: (message) => player.send(JSON.stringify(message)) };
+      player.onopen = () => seen.send({ token });
+      player.onmessage = ({ data }) => { seen.last = JSON.parse(data); };
+      player.onclose = ({ code }) => { seen.closed = code; };
+      await wait(20);
+      return seen;
+    },
+  };
+}
+"""
+
+
+def run_tabs(tmp_path, script: str):
+    build.build(tmp_path / "site")
+    (tmp_path / "site" / "package.json").write_text('{"type": "module"}', encoding="utf-8")
+    server = (tmp_path / "site" / "demo" / "server.js").as_uri()
+    result = subprocess.run(["node", "--input-type=module"], input=TABS.replace("SERVER", server) + script,
+                            capture_output=True, encoding="utf-8", timeout=30)
+    assert result.returncode == 0, result.stderr
+    return json.loads(result.stdout)
+
+
+@pytest.mark.skipif(not shutil.which("node"), reason="needs Node")
+def test_the_demo_answers_without_response_json(tmp_path):
+    config = run_tabs(tmp_path, 'const tab = await openTab(); console.log(JSON.stringify(await tab.get("/api/config")));')
+    assert config["sample"] is True
+
+
+def test_the_demo_has_no_lookbehind():
+    """Safari before 16.4 does not load a script with one."""
+    for script in ("server.js", "rules.js"):
+        text = (DEMO / script).read_text(encoding="utf-8")
+        assert "(?<=" not in text and "(?<!" not in text, script
+
+
+@pytest.mark.skipif(not shutil.which("node"), reason="needs Node")
+def test_an_older_demo_game_can_go_on_after_a_new_one(tmp_path):
+    older = run_tabs(tmp_path, """
+const tab = await openTab();
+const first = await tab.post("/api/rooms");
+(await tab.join(first)).send({ type: "answer", index: 0, picked: [0], text: "1" });
+await tab.post("/api/rooms");
+const { closed, last } = await (await openTab()).join(first);
+console.log(JSON.stringify({ closed, same: last?.code === first.code, state: last?.state }));
+process.exit();""")
+    assert older == {"closed": 0, "same": True, "state": "reveal"}
+
+
+@pytest.mark.skipif(not shutil.which("node"), reason="needs Node")
+@pytest.mark.parametrize("told", [True, False], ids=["storage event", "only its own timer"])
+def test_a_forgotten_tab_does_not_undo_a_demo_game(tmp_path, told):
+    questions = [make("single", time_limit=limit).model_dump() for limit in (0, 60)]
+    forgotten, after = run_tabs(tmp_path, f"""
+const [one, two] = [await openTab(), await openTab()];
+const room = await one.post("/api/replays", {{ questions: {json.dumps(questions)} }});
+const old = await one.join(room);
+old.send({{ type: "next", index: -1 }}); // ends after one second, the grace
+const current = await two.join(room);
+current.send({{ type: "answer", index: 0, picked: [0], text: "" }});
+current.send({{ type: "next", index: 0 }});
+if ({json.dumps(told)}) one.storageChanged();
+else await wait(1200);
+await wait(20);
+const forgotten = old.last;
+const after = (await (await openTab()).join(room)).last;
+console.log(JSON.stringify([forgotten, after]));
+process.exit();""")
+    assert (forgotten["index"], forgotten["state"]) == (1, "question")
+    assert (after["index"], after["state"]) == (1, "question")

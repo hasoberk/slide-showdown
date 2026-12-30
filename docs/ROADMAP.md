@@ -121,7 +121,8 @@ In this order. The release is ready when all of them are done.
 - How well a real AI writes the five newer question types, and whether its list of accepted
   short answers is complete
 - The Docker image and public hosting
-- The live demo in Safari and Firefox: only tested in Chromium, on a computer and an emulated phone
+- The live demo in Safari and Firefox: only tested in Chromium, on a computer and an emulated phone.
+  A test keeps out two features that Safari before 17 lacks
 - Safari on iPhone. It may delete saved tests of a page that was not opened for a week
 - The comic look on real phones: only tested in Chromium with emulated phones
 - Opening the downloaded study cards on a real phone: only tested in Chromium
